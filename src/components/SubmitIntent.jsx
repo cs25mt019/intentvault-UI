@@ -7,8 +7,7 @@ import { ADDRESSES, REGISTRY_ABI, ERC20_ABI } from '../contracts.js'
  * User declares what they want — not how to get it
  * This is the core UX improvement over traditional DEXs
  */
-function SubmitIntent({ signer, account }) {
-
+function SubmitIntent({ signer, account, marketRate, showToast, onIntentSubmitted }) {
   const [tokenIn,       setTokenIn]       = useState(ADDRESSES.tokenIn)
   const [tokenOut,      setTokenOut]      = useState(ADDRESSES.tokenOut)
   const [amountIn,      setAmountIn]      = useState('')
@@ -18,6 +17,30 @@ function SubmitIntent({ signer, account }) {
   const [error,         setError]         = useState(null)
   const [success,       setSuccess]       = useState(null)
 
+  const handleAmountInChange = (val) => {
+    setAmountIn(val)
+    if (marketRate && val) {
+      const suggested = (parseFloat(val) * marketRate * 0.99).toFixed(2)
+      setMinAmountOut(suggested)
+    }
+  }
+  const getTestTokenA = async () => {
+    try {
+      const tokenInContract = new ethers.Contract(
+        ADDRESSES.tokenIn,
+        ERC20_ABI,
+        signer
+      )
+      const tx = await tokenInContract.mint(
+        account,
+        ethers.parseEther("1000")
+      )
+      await tx.wait()
+      if (showToast) showToast('Minted 1000 TKA ✓', 'Test tokens added to your wallet', 'teal')
+    } catch (err) {
+      if (showToast) showToast('Mint failed', err.reason || err.message, 'amber')
+    }
+  }
   const submit = async () => {
     setLoading(true)
     setError(null)
@@ -63,18 +86,41 @@ function SubmitIntent({ signer, account }) {
       )
       const receipt = await tx.wait()
 
-      // Get intent ID from event
-      const event = receipt.logs.find(
-        log => log.fragment?.name === 'IntentSubmitted'
-      )
-      const intentId = event?.args?.[0]?.toString() || '?'
-
-      setSuccess(`Intent #${intentId} submitted successfully!`)
+      // Get intent ID by reading intentCount from contract
+      // This is simpler and more reliable than parsing logs
+      const intentId = await registry.intentCount()
+      const idStr = intentId.toString()
+     setSuccess(`Intent #${idStr} submitted successfully!`)
       setAmountIn('')
       setMinAmountOut('')
-
+      if (onIntentSubmitted) onIntentSubmitted()
     } catch (err) {
-      setError(err.reason || err.message)
+      const msg    = err.reason || err.message || ''
+      const data   = err?.data || err?.error?.data || ''
+      const errStr = (msg + JSON.stringify(err)).toLowerCase()
+
+      // ExpiryTooShort — 0x90c0614e
+      if (
+        data?.toString().includes('90c0614e') ||
+        errStr.includes('90c0614e') ||
+        errStr.includes('expirytoo') ||
+        errStr.includes('expiry')
+      ) {
+        setError('⚠ Deadline too short — minimum is 60 seconds. Please increase your deadline.')
+      } else if (
+        errStr.includes('zeroaddress') ||
+        data?.toString().includes('ZeroAddress')
+      ) {
+        setError('⚠ Invalid token address — please check the token addresses.')
+      } else if (errStr.includes('insufficient allowance')) {
+        setError('⚠ Token approval failed — please try again.')
+      } else if (errStr.includes('user rejected') || errStr.includes('action_rejected')) {
+        setError('Transaction cancelled.')
+      } else if (errStr.includes('insufficient funds')) {
+        setError('⚠ Not enough ETH for gas — please add ETH to your wallet.')
+      } else {
+        setError(`⚠ Transaction failed — ${msg.slice(0, 100)}`)
+      }
     } finally {
       setLoading(false)
     }
@@ -82,87 +128,100 @@ function SubmitIntent({ signer, account }) {
 
   return (
     <div className="card">
-      <h2>Submit Intent</h2>
-      <p style={{ color: '#64748b', fontSize: '13px', marginBottom: '20px' }}>
-        Tell the network what you want. Solvers will compete to get you the best execution.
-      </p>
+      <div className="card-head">
+        <div className="card-title">Submit Intent</div>
+        <span className="badge b-teal">ERC-7521</span>
+      </div>
 
-      {error   && <div className="error">{error}</div>}
-      {success && <div className="success">{success}</div>}
+      {error   && <div className="msg-error">{error}</div>}
+      {success && <div className="msg-success">{success}</div>}
 
-      <div className="form-group">
-        <label>Token In (giving)</label>
+      <button className="faucet-btn" onClick={getTestTokenA}>
+        ✦ Get 1000 TKA (test faucet)
+      </button>
+
+      <div className="field">
+        <label>From Token (TKA) <span style={{color:'var(--emerald)',fontSize:'10px'}}>locked</span></label>
         <input
-          value={tokenIn}
-          onChange={e => setTokenIn(e.target.value)}
-          placeholder="0x... token address"
+          value={`TKA — ${tokenIn.slice(0,10)}...`}
+          readOnly
+          style={{
+            color:'var(--text3)',
+            cursor:'not-allowed',
+            background:'var(--surface2)'
+          }}
         />
       </div>
 
-      <div className="form-group">
-        <label>Amount In</label>
+      <div className="field">
+        <label>To Token (TKB) <span style={{color:'var(--emerald)',fontSize:'10px'}}>locked</span></label>
         <input
-          type="number"
-          value={amountIn}
-          onChange={e => setAmountIn(e.target.value)}
-          placeholder="e.g. 100"
+          value={`TKB — ${tokenOut.slice(0,10)}...`}
+          readOnly
+          style={{
+            color:'var(--text3)',
+            cursor:'not-allowed',
+            background:'var(--surface2)'
+          }}
         />
       </div>
 
-      <div className="form-group">
-        <label>Token Out (wanting)</label>
-        <input
-          value={tokenOut}
-          onChange={e => setTokenOut(e.target.value)}
-          placeholder="0x... token address"
-        />
+      <div className="row2">
+        <div className="field">
+          <label>You Send</label>
+          <input
+            type="number"
+            value={amountIn}
+            onChange={e => handleAmountInChange(e.target.value)}
+            placeholder="0.0"
+          />
+        </div>
+        <div className="field">
+          <label>
+            Min. Receive{' '}
+            {marketRate
+              ? <span style={{color:'var(--sky)',fontWeight:400,fontSize:'10px'}}>
+                  suggested: {(parseFloat(amountIn||0) * marketRate * 0.99).toFixed(2)}
+                </span>
+              : <span style={{color:'var(--text3)',fontWeight:400,fontSize:'10px'}}>
+                  no rate yet — enter manually
+                </span>
+            }
+          </label>          <input
+            type="number"
+            value={minAmountOut}
+            onChange={e => setMinAmountOut(e.target.value)}
+            placeholder="0.0"
+          />
+        </div>
       </div>
 
-      <div className="form-group">
-        <label>Minimum Amount Out</label>
-        <input
-          type="number"
-          value={minAmountOut}
-          onChange={e => setMinAmountOut(e.target.value)}
-          placeholder="e.g. 95 (minimum you will accept)"
-        />
-      </div>
-
-      <div className="form-group">
-        <label>Expiry (seconds)</label>
-        <input
-          type="number"
-          value={expirySeconds}
-          onChange={e => setExpirySeconds(e.target.value)}
-          placeholder="300 = 5 minutes"
-        />
-      </div>
-
-      <div style={{ 
-        background: '#0f172a', 
-        borderRadius: '8px', 
-        padding: '12px', 
-        marginBottom: '16px',
-        fontSize: '13px',
-        color: '#64748b'
-      }}>
-        💡 You are declaring: <span style={{ color: '#e2e8f0' }}>
-          "Give me at least {minAmountOut || '?'} tokens 
-          in exchange for {amountIn || '?'} tokens 
-          within {expirySeconds}s"
-        </span>
-        <br />
-        <span style={{ color: '#6366f1' }}>
-          Solvers will compete to fulfill this for you.
-        </span>
+      <div className="row2">
+        <div className="field">
+          <label>Deadline (seconds)</label>
+          <input
+            type="number"
+            value={expirySeconds}
+            onChange={e => setExpirySeconds(e.target.value)}
+            placeholder="300"
+          />
+        </div>
+        <div className="field">
+          <label>Your intent</label>
+          <input
+            readOnly
+            value={amountIn && minAmountOut ? `${amountIn} TKA → ${minAmountOut} TKB min` : '—'}
+            style={{color:'var(--sky)',fontWeight:500}}
+          />
+        </div>
       </div>
 
       <button
-        className="btn-primary"
+        className="submit-btn"
         onClick={submit}
         disabled={loading || !amountIn || !minAmountOut}
       >
-        {loading ? "Submitting..." : "Submit Intent"}
+        {loading ? 'Signing...' : '✦ Sign & Submit Intent'}
       </button>
     </div>
   )

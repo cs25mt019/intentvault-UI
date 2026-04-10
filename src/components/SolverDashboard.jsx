@@ -45,14 +45,26 @@ function SolverDashboard({ signer, account }) {
       const total = Number(count)
       const claimedIntents = []
 
-      for (let i = 1; i <= total; i++) {
-        const winner = await settlement.auctionWinner(i)
-        if (winner.toLowerCase() === account.toLowerCase()) {
-          const intent = await registry.getIntent(i)
-          const fee    = await settlement.getCurrentFeeBps(i)
-          claimedIntents.push({ ...intent, currentFee: Number(fee) })
-        }
+    for (let i = 1; i <= total; i++) {
+      const winner = await settlement.auctionWinner(i)
+      if (winner.toLowerCase() === account.toLowerCase()) {
+        const intent = await registry.getIntent(i)
+        const fee    = await settlement.getCurrentFeeBps(i)
+        claimedIntents.push({
+          id:           intent.id,
+          user:         intent.user,
+          tokenIn:      intent.tokenIn,
+          tokenOut:     intent.tokenOut,
+          amountIn:     intent.amountIn,
+          minAmountOut: intent.minAmountOut,
+          expiry:       intent.expiry,
+          status:       intent.status,
+          solver:       intent.solver,
+          createdAt:    intent.createdAt,
+          currentFee:   Number(fee)
+        })
       }
+    }
 
       setClaimed(claimedIntents)
 
@@ -86,6 +98,25 @@ function SolverDashboard({ signer, account }) {
       setError(err.reason || err.message)
     } finally {
       setRegistering(false)
+    }
+  }
+
+  const getTestTokens = async () => {
+    try {
+      const tokenOutContract = new ethers.Contract(
+        ADDRESSES.tokenOut,
+        ERC20_ABI,
+        signer
+      )
+      const tx = await tokenOutContract.mint(
+        account,
+        ethers.parseEther("1000")
+      )
+      await tx.wait()
+      setSuccess("Minted 1000 TKB to your account!")
+      loadProfile()
+    } catch (err) {
+      setError(err.reason || err.message)
     }
   }
 
@@ -126,7 +157,37 @@ function SolverDashboard({ signer, account }) {
       loadProfile()
 
     } catch (err) {
-      setError(err.reason || err.message)
+      const msg    = err.reason || err.message || ''
+      const data   = err?.data || err?.error?.data || ''
+      const errStr = (msg + JSON.stringify(err)).toLowerCase()
+
+      // OutcomeNotMet — 0xeebab927 is the selector
+      if (
+        data?.toString().includes('eebab927') ||
+        msg.includes('OutcomeNotMet') ||
+        msg.includes('outcome') ||
+        errStr.includes('eebab927')
+      ) {
+        const intent     = claimed.find(c => c.id.toString() === intentId)
+        const minRequired = intent ? formatAmount(intent.minAmountOut) : '?'
+        const entered     = amountOut[intentId] || '0'
+        setError(
+          `⚠ Amount too low — intent requires at least ${minRequired} TKB. ` +
+          `You entered ${entered} TKB. Please increase your amount to at least ${minRequired}.`
+        )
+      } else if (errStr.includes('notregisteredsolver') || data?.toString().includes('NotRegistered')) {
+        setError('⚠ Your stake is zero — top up your stake first before settling.')
+      } else if (errStr.includes('intentnotclaimedby')) {
+        setError('⚠ You did not claim this intent — only the auction winner can settle.')
+      } else if (errStr.includes('intentexpired')) {
+        setError('⚠ This intent has expired — you can no longer settle it.')
+      } else if (errStr.includes('user rejected') || errStr.includes('action_rejected')) {
+        setError('Transaction cancelled.')
+      } else if (errStr.includes('insufficient allowance')) {
+        setError('⚠ Token approval failed — please try again.')
+      } else {
+        setError(`⚠ Transaction failed — ${msg.slice(0, 100)}`)
+      }
     } finally {
       setSettling(null)
     }
@@ -146,13 +207,15 @@ function SolverDashboard({ signer, account }) {
 
   return (
     <div>
+      {/* Solver Profile */}
+      <div className="card" style={{marginBottom:'18px'}}>
+        <div className="card-head">
+          <div className="card-title">Solver Profile</div>
+          <span className="badge b-violet">Live Competition</span>
+        </div>
 
-      {/* Solver Profile Card */}
-      <div className="card">
-        <h2>Solver Profile</h2>
-
-        {error   && <div className="error">{error}</div>}
-        {success && <div className="success">{success}</div>}
+        {error   && <div className="msg-error">{error}</div>}
+        {success && <div className="msg-success">{success}</div>}
 
         {profile && profile.registered ? (
           <>
@@ -162,45 +225,68 @@ function SolverDashboard({ signer, account }) {
                 <div className="stat-label">Fulfilled</div>
               </div>
               <div className="stat-box">
-                <div className="stat-value" style={{ color: '#ef4444' }}>
+                <div className="stat-value" style={{color:'#EF4444',WebkitTextFillColor:'#EF4444'}}>
                   {profile.failed.toString()}
                 </div>
                 <div className="stat-label">Failed</div>
               </div>
               <div className="stat-box">
-                <div className="stat-value" style={{ color: '#22c55e' }}>
+                <div className="stat-value" style={{
+                  color: profile.stake.toString() !== '0' ? 'var(--emerald)' : '#EF4444',
+                  WebkitTextFillColor: profile.stake.toString() !== '0' ? 'var(--emerald)' : '#EF4444'
+                }}>
                   {formatAmount(profile.stake)} ETH
                 </div>
-                <div className="stat-label">Stake</div>
+                <div className="stat-label">
+                  {profile.stake.toString() === '0' ? 'Stake ⚠ slashed' : 'Stake'}
+                </div>
               </div>
             </div>
-            <p style={{ fontSize: '13px', color: '#64748b' }}>
-              ✅ Registered solver — you can claim and settle intents
-            </p>
+            {/* Slashed warning + top up button */}
+            {profile.stake.toString() === '0' ? (
+              <div style={{
+                background:'rgba(239,68,68,.06)',
+                border:'1px solid rgba(239,68,68,.2)',
+                borderRadius:'10px',
+                padding:'14px 16px',
+                marginBottom:'14px'
+              }}>
+                <div style={{fontSize:'13px',color:'#DC2626',fontWeight:'600',marginBottom:'6px'}}>
+                  ⚠ Your stake was slashed
+                </div>
+                <div style={{fontSize:'12px',color:'var(--text3)',marginBottom:'12px'}}>
+                  You claimed an intent but failed to settle it.
+                  Top up your stake (0.01 ETH) to continue solving.
+                </div>
+                <button
+                  className="submit-btn"
+                  onClick={registerSolver}
+                  disabled={registering}
+                  style={{marginTop:'0'}}
+                >
+                  {registering ? 'Topping up...' : '↑ Top Up Stake (0.01 ETH)'}
+                </button>
+              </div>
+            ) : (
+              <p style={{fontSize:'13px',color:'var(--emerald)',marginBottom:'12px'}}>
+                ✅ Registered solver — you can claim and settle intents
+              </p>
+            )}
+
+            <button className="faucet-btn" onClick={getTestTokens}>
+              ✦ Get 1000 TKB (test faucet)
+            </button>
           </>
         ) : (
           <>
-            <p style={{
-              color: '#64748b',
-              fontSize: '13px',
-              marginBottom: '16px'
-            }}>
-              You are not registered as a solver yet.
+            <p style={{color:'var(--text2)',fontSize:'13px',marginBottom:'10px'}}>
               Stake 0.01 ETH to start fulfilling intents and earning fees.
             </p>
-            <p style={{
-              color: '#f59e0b',
-              fontSize: '13px',
-              marginBottom: '16px'
-            }}>
-              ⚠️ Your stake is slashed if you claim an intent but fail to settle it.
+            <p style={{color:'#D97706',fontSize:'13px',marginBottom:'16px'}}>
+              ⚠️ Your stake is slashed if you claim but fail to settle.
             </p>
-            <button
-              className="btn-primary"
-              onClick={registerSolver}
-              disabled={registering}
-            >
-              {registering ? "Registering..." : "Register as Solver (0.01 ETH)"}
+            <button className="submit-btn" onClick={registerSolver} disabled={registering}>
+              {registering ? 'Registering...' : '✦ Register as Solver (0.01 ETH)'}
             </button>
           </>
         )}
@@ -208,107 +294,92 @@ function SolverDashboard({ signer, account }) {
 
       {/* Claimed Intents */}
       {profile && profile.registered && (
-        <div>
-          <div className="card">
-            <div className="row">
-              <h2>Claimed Intents</h2>
-              <button className="btn-small" onClick={loadProfile}>
-                Refresh
-              </button>
-            </div>
-            <p style={{ color: '#64748b', fontSize: '13px', marginTop: '8px' }}>
-              Intents you have claimed. Settle them before expiry to earn your fee.
-            </p>
+        <div className="card">
+          <div className="card-head">
+            <div className="card-title">Claimed Intents</div>
+            <button className="fill-btn" onClick={loadProfile}>Refresh</button>
           </div>
+          <p style={{color:'var(--text3)',fontSize:'13px',marginBottom:'16px'}}>
+            Settle before expiry to earn your fee. Late = slashed.
+          </p>
 
           {claimed.length === 0 ? (
-            <div className="empty-state">
-              <p>No claimed intents yet.</p>
-              <p style={{ fontSize: '13px', marginTop: '8px' }}>
-                Go to Open Intents tab to claim one.
-              </p>
+            <div className="empty">
+              <div className="empty-icon">🎯</div>
+              <div className="empty-msg">No claimed intents — go to Open Intents to claim one</div>
             </div>
           ) : (
-            claimed.map((intent) => (
-              <div key={intent.id.toString()} className="intent-card">
-
-                <div className="intent-card-header">
-                  <span className="intent-id">
-                    Intent #{intent.id.toString()}
-                  </span>
-                  <span
-                    className="status-badge"
-                    style={{
-                      background: STATUS_COLOR[Number(intent.status)] + '20',
-                      color: STATUS_COLOR[Number(intent.status)]
-                    }}
-                  >
-                    {STATUS[Number(intent.status)]}
-                  </span>
-                </div>
-
-                <div className="intent-details">
-                  <div className="detail-item">
-                    <div className="label">User wants</div>
-                    <div className="value">
+            <div className="intent-list" style={{maxHeight:'none'}}>
+              {claimed.map((intent) => (
+                <div key={intent.id.toString()} className={`intent-item${Number(intent.status)===0?' live':''}`}>
+                  <div className="intent-top">
+                    <div className="intent-pair">
+                      {formatAmount(intent.amountIn)} TKA
+                      <span className="arr">→</span>
                       {formatAmount(intent.minAmountOut)} TKB min
                     </div>
+                    <span className={`badge ${Number(intent.status)===0?'b-teal':Number(intent.status)===1?'b-green':'b-amber'}`}>
+                      {Number(intent.status)===0?'Open':Number(intent.status)===1?'Fulfilled':'Expired'}
+                    </span>
                   </div>
-                  <div className="detail-item">
-                    <div className="label">User gives</div>
-                    <div className="value">
-                      {formatAmount(intent.amountIn)} TKA
-                    </div>
+
+                  <div className="intent-meta">
+                    <span>id <span className="meta-val">#{intent.id.toString()}</span></span>
+                    <span>expires <span className="meta-val" style={{
+                      color: Number(intent.expiry) < Date.now()/1000 ? '#EF4444' : 'var(--emerald)'
+                    }}>{formatExpiry(intent.expiry)}</span></span>
+                    <span>your fee <span className="meta-val" style={{color:'var(--sky)'}}>
+                      {intent.currentFee} bps ({(intent.currentFee/100).toFixed(2)}%)
+                    </span></span>
                   </div>
-                  <div className="detail-item">
-                    <div className="label">Your fee</div>
-                    <div className="value" style={{ color: '#22c55e' }}>
-                      {intent.currentFee} bps
-                      ({(intent.currentFee / 100).toFixed(2)}%)
-                    </div>
+
+                  <div className="prog-wrap">
+                    <div className="prog-bar" style={{width:`${Math.min(100,intent.currentFee)}%`}}/>
                   </div>
-                  <div className="detail-item">
-                    <div className="label">Expires in</div>
-                    <div className="value">{formatExpiry(intent.expiry)}</div>
-                  </div>
+
+                  {Number(intent.status) === 0 && (
+                    profile.stake.toString() === '0' ? (
+                      <div style={{
+                        fontSize:'12px',
+                        color:'#DC2626',
+                        padding:'8px 12px',
+                        background:'rgba(239,68,68,.06)',
+                        borderRadius:'8px',
+                        border:'1px solid rgba(239,68,68,.15)'
+                      }}>
+                        ⚠ Cannot settle — stake slashed. Top up stake above first.
+                      </div>
+                    ) : (
+                      <div className="solver-row">
+                        <div className="field" style={{flex:1,margin:0,marginRight:'10px'}}>
+                          <input
+                            type="number"
+                            placeholder={`Min: ${formatAmount(intent.minAmountOut)} TKB`}
+                            value={amountOut[intent.id.toString()] || ''}
+                            onChange={e => setAmountOut({
+                              ...amountOut,
+                              [intent.id.toString()]: e.target.value
+                            })}
+                            style={{margin:0}}
+                          />
+                        </div>
+                        <button
+                          className="fill-btn"
+                          onClick={() => settleIntent(intent.id.toString())}
+                          disabled={settling === intent.id.toString() || !amountOut[intent.id.toString()]}
+                          style={{whiteSpace:'nowrap'}}
+                        >
+                          {settling === intent.id.toString() ? 'Settling...' : 'Settle ↗'}
+                        </button>
+                      </div>
+                    )
+                  )}
                 </div>
-
-                {Number(intent.status) === 0 && (
-                  <div>
-                    <div className="form-group">
-                      <label>Amount you are delivering (TKB)</label>
-                      <input
-                        type="number"
-                        placeholder={`Min: ${formatAmount(intent.minAmountOut)}`}
-                        value={amountOut[intent.id.toString()] || ''}
-                        onChange={e => setAmountOut({
-                          ...amountOut,
-                          [intent.id.toString()]: e.target.value
-                        })}
-                      />
-                    </div>
-                    <button
-                      className="btn-secondary"
-                      onClick={() => settleIntent(intent.id.toString())}
-                      disabled={
-                        settling === intent.id.toString() ||
-                        !amountOut[intent.id.toString()]
-                      }
-                      style={{ width: '100%' }}
-                    >
-                      {settling === intent.id.toString()
-                        ? "Settling..."
-                        : "Settle Intent"}
-                    </button>
-                  </div>
-                )}
-
-              </div>
-            ))
+              ))}
+            </div>
           )}
         </div>
       )}
-
     </div>
   )
 }

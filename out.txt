@@ -1,0 +1,2704 @@
+]633;E;for f in src/App.jsx src/index.css src/components/SubmitIntent.jsx src/components/OpenIntents.jsx src/components/SolverDashboard.jsx src/components/MyIntents.jsx src/components/ExchangeRate.jsx src/components/TokenBalances.jsx src/components/LandingPage.jsx;efaac9cb-4a63-4722-a724-b9b355878e83]633;C=== src/App.jsx ===
+import { useState, useEffect, useRef } from 'react'
+import { ethers } from 'ethers'
+import SubmitIntent from './components/SubmitIntent'
+import OpenIntents from './components/OpenIntents'
+import MyIntents from './components/MyIntents'
+import SolverDashboard from './components/SolverDashboard'
+import ExchangeRate from './components/ExchangeRate'
+import TokenBalances from './components/TokenBalances'
+import LandingPage from './components/LandingPage'
+import NetworkWarning from './components/NetworkWarning'
+
+function App() {
+  const [account,    setAccount]    = useState(null)
+  const [provider,   setProvider]   = useState(null)
+  const [signer,     setSigner]     = useState(null)
+  const [activeTab,  setActiveTab]  = useState('swap')
+  const [marketRate, setMarketRate] = useState(null)
+  const [connecting, setConnecting] = useState(false)
+  const [intentCount, setIntentCount] = useState(47)
+  const [settledCount, setSettledCount] = useState(39)
+  const [refreshTrigger, setRefreshTrigger] = useState(0)
+  const toastRef = useRef(null)
+  const toastTimerRef = useRef(null)
+
+  // Custom cursor
+  useEffect(() => {
+    const cursor = document.getElementById('cursor')
+    const ring   = document.getElementById('cursor-ring')
+    if (!cursor || !ring) return
+
+    let cx = window.innerWidth / 2
+    let cy = window.innerHeight / 2
+    let rx = cx, ry = cy
+
+    const onMove = (e) => { cx = e.clientX; cy = e.clientY; cursor.style.left = cx+'px'; cursor.style.top = cy+'px' }
+    document.addEventListener('mousemove', onMove)
+
+    const lerp = () => {
+      rx += (cx - rx) * 0.14
+      ry += (cy - ry) * 0.14
+      ring.style.left = rx+'px'
+      ring.style.top  = ry+'px'
+      requestAnimationFrame(lerp)
+    }
+    lerp()
+
+    const onDown = () => document.body.classList.add('clicking')
+    const onUp   = () => document.body.classList.remove('clicking')
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('mouseup',   onUp)
+
+    return () => { document.removeEventListener('mousemove', onMove) }
+  }, [])
+
+  // Hover effect on interactive elements
+  useEffect(() => {
+    const addHover = () => {
+      document.querySelectorAll('button,a,input,select,.intent-item,.solver-card,.hist-row,.metric-card').forEach(el => {
+        el.addEventListener('mouseenter', () => document.body.classList.add('hovering'))
+        el.addEventListener('mouseleave', () => document.body.classList.remove('hovering'))
+      })
+    }
+    addHover()
+    const observer = new MutationObserver(addHover)
+    observer.observe(document.body, { childList: true, subtree: true })
+    return () => observer.disconnect()
+  }, [])
+
+  // Click ripple
+  useEffect(() => {
+    const rc = document.getElementById('ripples')
+    if (!rc) return
+    const onClick = (e) => {
+      const r = document.createElement('div')
+      r.className = 'ripple'
+      const s = 60 + Math.random() * 80
+      r.style.cssText = `left:${e.clientX}px;top:${e.clientY}px;width:${s}px;height:${s}px`
+      rc.appendChild(r)
+      setTimeout(() => r.remove(), 700)
+    }
+    document.addEventListener('click', onClick)
+    return () => document.removeEventListener('click', onClick)
+  }, [])
+ useEffect(() => {
+    if (!window.ethereum) return
+
+    const onAccountsChanged = async (accounts) => {
+      if (accounts.length === 0) {
+        setAccount(null)
+        setProvider(null)
+        setSigner(null)
+      } else {
+        const _provider = new ethers.BrowserProvider(window.ethereum)
+        const _signer   = await _provider.getSigner()
+        const _account  = await _signer.getAddress()
+        setProvider(_provider)
+        setSigner(_signer)
+        setAccount(_account)
+        showToast('Account switched', `Now using ${_account.slice(0,6)}...${_account.slice(-4)}`, 'teal')
+      }
+    }
+
+    const onChainChanged = (chainId) => {
+      const id = parseInt(chainId, 16)
+      if (id !== 31337) {
+        showToast('Wrong network', 'Please switch to HardHat Local (Chain ID 31337)', 'amber')
+      } else {
+        showToast('Network OK', 'Connected to HardHat Local', 'teal')
+      }
+    }
+
+    window.ethereum.on('accountsChanged', onAccountsChanged)
+    window.ethereum.on('chainChanged',    onChainChanged)
+
+    return () => {
+      window.ethereum.removeListener('accountsChanged', onAccountsChanged)
+      window.ethereum.removeListener('chainChanged',    onChainChanged)
+    }
+  }, [])
+  const showToast = (msg, sub, type = 'teal') => {
+    const t  = document.getElementById('toast')
+    const ic = document.getElementById('toastIcon')
+    if (!t) return
+    document.getElementById('toastMsg').textContent = msg
+    document.getElementById('toastSub').textContent = sub || ''
+    ic.className = `toast-icon ti-${type}`
+    ic.textContent = type === 'amber' ? '⚠️' : '✓'
+    t.classList.add('show')
+    clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = setTimeout(() => t.classList.remove('show'), 3500)
+  }
+
+  const connect = async () => {
+    setConnecting(true)
+    try {
+      if (!window.ethereum) { showToast('MetaMask not found', 'Please install MetaMask', 'amber'); return }
+      await window.ethereum.request({ method: 'eth_requestAccounts' })
+      const _provider = new ethers.BrowserProvider(window.ethereum)
+      const _signer   = await _provider.getSigner()
+      const _account  = await _signer.getAddress()
+      const network = await _provider.getNetwork()
+      if (Number(network.chainId) !== 31337) {
+        showToast(
+          'Wrong network',
+          'Please switch MetaMask to HardHat Local (Chain ID 1337)',
+          'amber'
+        )
+      }
+      setProvider(_provider)
+      setSigner(_signer)
+      setAccount(_account)
+      showToast('MetaMask Connected', `${_account.slice(0,6)}...${_account.slice(-4)}`, 'teal')    } catch (err) {
+      showToast('Connection failed', err.message, 'amber')
+    } finally {
+      setConnecting(false)
+    }
+    
+  }
+
+  const disconnect = () => {
+    setAccount(null); setProvider(null); setSigner(null)
+  }
+
+  const short = (addr) => addr ? `${addr.slice(0,6)}...${addr.slice(-4)}` : ''
+
+  const tabs = [
+    { id: 'swap',    label: 'Swap' },
+    { id: 'intents', label: 'Open Intents' },
+    { id: 'mine',    label: 'My Intents' },
+    { id: 'solver',  label: 'Solver' },
+  ]
+
+  return (
+    <>
+      {/* Aurora background */}
+      <div className="aurora">
+        <div className="aurora-blob ab1"/>
+        <div className="aurora-blob ab2"/>
+        <div className="aurora-blob ab3"/>
+      </div>
+
+      {/* Custom cursor */}
+      <div id="cursor"/>
+      <div id="cursor-ring"/>
+
+      {/* Ripple container */}
+      <div className="ripple-container" id="ripples"/>
+
+      <div className="app">
+        {/* Header */}
+        <header>
+          <div className="logo">
+            <div className="logo-icon">
+              <svg viewBox="0 0 18 18" style={{width:18,height:18,stroke:'white',fill:'none'}}>
+                <path d="M9 2L15 6V12L9 16L3 12V6L9 2Z" strokeWidth="1.5" strokeLinejoin="round"/>
+                <path d="M9 2V16M3 6L15 12M15 6L3 12" strokeWidth="1" opacity=".5"/>
+              </svg>
+            </div>
+            <div>
+              <div className="logo-text">IntentVault</div>
+              <div className="logo-sub">ERC-7521 · Intent DApp</div>
+            </div>
+          </div>
+
+          <nav className="main-nav">
+            {tabs.map(t => (
+              <button
+                key={t.id}
+                className={`nav-item${activeTab === t.id ? ' active' : ''}`}
+                onClick={() => setActiveTab(t.id)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </nav>
+
+          <div className="header-right">
+            {account && (
+              <div className="network-pill">
+                <span className="net-dot"/>
+                HardHat Local
+              </div>
+            )}
+            {account && signer && (
+              <TokenBalances signer={signer} account={account} />
+            )}
+            {account ? (
+              <button className="wallet-btn connected" onClick={disconnect}>
+                {short(account)}
+              </button>
+            ) : (
+              <button className="wallet-btn" onClick={connect} disabled={connecting}>
+                {connecting ? 'Connecting...' : 'Connect MetaMask'}
+              </button>
+            )}
+          </div>
+        </header>
+
+        <main>
+          {/* Network warning */}
+          {account && provider && (
+            <NetworkWarning provider={provider} />
+          )}
+          {/* Metrics */}
+          {account && signer && (
+            <div className="metrics">
+              <div className="metric-card">
+                <div className="metric-accent ma-teal">⚡</div>
+                <div className="metric-label">Total Intents</div>
+                <div className="metric-val" id="m1">{intentCount}</div>
+                <div className="metric-sub">↑ growing</div>
+              </div>
+              <div className="metric-card">
+                <div className="metric-accent ma-violet">🏆</div>
+                <div className="metric-label">Active Solvers</div>
+                <div className="metric-val" id="m2">4</div>
+                <div className="metric-sub">competing</div>
+              </div>
+              <div className="metric-card">
+                <div className="metric-accent ma-emerald">💱</div>
+                <div className="metric-label">Market Rate</div>
+                <div className="metric-val" id="m3">
+                  {marketRate ? marketRate.toFixed(2) : '—'}
+                </div>
+                <div className="metric-sub">TKA → TKB</div>
+              </div>
+              <div className="metric-card">
+                <div className="metric-accent ma-amber">✦</div>
+                <div className="metric-label">Settled</div>
+                <div className="metric-val" id="m4">{settledCount}</div>
+                <div className="metric-sub">on-chain</div>
+              </div>
+            </div>
+          )}
+
+          {/* Exchange Rate */}
+          {account && signer && (
+            <ExchangeRate
+              signer={signer}
+              account={account}
+              onRateUpdate={setMarketRate}
+            />
+          )}
+
+          {/* Tab Panels */}
+          {account && signer ? (
+            <>
+              <div className={`tab-panel${activeTab === 'swap' ? ' active' : ''}`}>
+                <div className="grid2">
+                  <SubmitIntent
+                    signer={signer}
+                    account={account}
+                    marketRate={marketRate}
+                    showToast={showToast}
+                    onIntentSubmitted={() => setRefreshTrigger(t => t + 1)}
+                  />
+                  <OpenIntents
+                    signer={signer}
+                    account={account}
+                    showToast={showToast}
+                    refreshTrigger={refreshTrigger}
+                  />
+                </div>
+              </div>
+              <div className={`tab-panel${activeTab === 'intents' ? ' active' : ''}`}>
+                <OpenIntents signer={signer} account={account} showToast={showToast} />
+              </div>
+              <div className={`tab-panel${activeTab === 'mine' ? ' active' : ''}`}>
+                <MyIntents signer={signer} account={account} showToast={showToast} />
+              </div>
+              <div className={`tab-panel${activeTab === 'solver' ? ' active' : ''}`}>
+                <SolverDashboard signer={signer} account={account} showToast={showToast} />
+              </div>
+            </>
+          ) : (
+            <LandingPage onConnect={connect} connecting={connecting} />
+          )}
+  
+        </main>
+      </div>
+
+      {/* Toast */}
+      <div id="toast">
+        <div className="toast-icon" id="toastIcon"/>
+        <div>
+          <div className="toast-msg" id="toastMsg"/>
+          <div className="toast-sub" id="toastSub"/>
+        </div>
+      </div>
+    </>
+  )
+}
+
+export default App
+=== src/index.css ===
+@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Space+Mono:wght@400;700&display=swap');
+
+*{margin:0;padding:0;box-sizing:border-box}
+
+:root{
+  --bg:#F0F4FF;
+  --surface:#FFFFFF;
+  --surface2:#F7F9FF;
+  --border:rgba(99,120,255,0.12);
+  --border2:rgba(99,120,255,0.22);
+  --text:#0C0E1A;
+  --text2:#4B5280;
+  --text3:#8B92B8;
+  --teal:#06B6D4;
+  --sky:#0EA5E9;
+  --emerald:#10B981;
+  --violet:#7C3AED;
+  --amber:#F59E0B;
+  --g1:linear-gradient(135deg,#0EA5E9,#06B6D4,#10B981);
+  --g2:linear-gradient(135deg,#7C3AED,#0EA5E9);
+  --g3:linear-gradient(135deg,#F59E0B,#EF4444);
+  --gsub:linear-gradient(135deg,rgba(14,165,233,.08),rgba(6,182,212,.06),rgba(16,185,129,.04));
+  --shadow:0 4px 24px rgba(14,165,233,.10);
+  --shadow2:0 8px 40px rgba(14,165,233,.18);
+  --r:14px;--r2:10px;--r3:22px;
+}
+
+html{scroll-behavior:smooth}
+
+body{
+  font-family:'Outfit',sans-serif;
+  background:var(--bg);
+  color:var(--text);
+  min-height:100vh;
+  overflow-x:hidden;
+}
+
+/* ── Cursor ── */
+#cursor{
+  position:fixed;width:10px;height:10px;
+  background:var(--g1);
+  border-radius:50%;
+  pointer-events:none;z-index:9999;
+  transform:translate(-50%,-50%);
+  transition:width .15s,height .15s,background .2s;
+  mix-blend-mode:multiply;
+}
+#cursor-ring{
+  position:fixed;width:36px;height:36px;
+  border:1.5px solid rgba(14,165,233,.5);
+  border-radius:50%;
+  pointer-events:none;z-index:9998;
+  transform:translate(-50%,-50%);
+  transition:transform .12s ease,width .2s,height .2s,border-color .2s,opacity .2s;
+}
+body.hovering #cursor{width:16px;height:16px}
+body.hovering #cursor-ring{width:52px;height:52px;border-color:rgba(14,165,233,.8);opacity:.7}
+body.clicking #cursor{width:8px;height:8px}
+
+/* ── Ripple ── */
+.ripple-container{position:fixed;pointer-events:none;z-index:9990}
+.ripple{
+  position:absolute;border-radius:50%;
+  background:radial-gradient(circle,rgba(14,165,233,.25),transparent 70%);
+  transform:translate(-50%,-50%) scale(0);
+  animation:rippleOut .6s ease-out forwards;
+}
+@keyframes rippleOut{to{transform:translate(-50%,-50%) scale(1);opacity:0}}
+
+/* ── Aurora ── */
+.aurora{position:fixed;inset:0;pointer-events:none;z-index:0;overflow:hidden}
+.aurora-blob{
+  position:absolute;border-radius:50%;filter:blur(80px);opacity:.18;
+  animation:drift 14s ease-in-out infinite alternate;
+}
+.ab1{width:600px;height:500px;top:-100px;left:-100px;background:radial-gradient(circle,#0EA5E9,#06B6D4)}
+.ab2{width:500px;height:400px;bottom:-100px;right:-80px;background:radial-gradient(circle,#10B981,#06B6D4);animation-delay:-5s}
+.ab3{width:400px;height:350px;top:40%;left:40%;background:radial-gradient(circle,#7C3AED,#0EA5E9);animation-delay:-9s;opacity:.1}
+@keyframes drift{
+  0%{transform:translate(0,0) scale(1)}
+  100%{transform:translate(40px,30px) scale(1.08)}
+}
+
+/* ── Layout ── */
+.app{position:relative;z-index:1;min-height:100vh;display:flex;flex-direction:column}
+
+/* ── Header ── */
+header{
+  position:sticky;top:0;z-index:100;
+  background:rgba(240,244,255,.75);
+  backdrop-filter:blur(20px);
+  -webkit-backdrop-filter:blur(20px);
+  border-bottom:1px solid var(--border);
+  padding:0 32px;
+  display:flex;align-items:center;justify-content:space-between;
+  height:64px;
+}
+.logo{display:flex;align-items:center;gap:12px;text-decoration:none}
+.logo-icon{
+  width:36px;height:36px;border-radius:10px;
+  background:var(--g1);
+  display:flex;align-items:center;justify-content:center;
+  box-shadow:0 4px 14px rgba(6,182,212,.4);
+  transition:transform .2s,box-shadow .2s;
+}
+.logo-icon:hover{transform:rotate(-8deg) scale(1.08)}
+.logo-text{font-size:17px;font-weight:700;letter-spacing:-.4px;background:var(--g1);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.logo-sub{font-size:11px;color:var(--text3);letter-spacing:.6px;text-transform:uppercase;margin-top:1px}
+
+nav.main-nav{display:flex;gap:4px;background:var(--surface2);padding:4px;border-radius:12px;border:1px solid var(--border)}
+.nav-item{
+  padding:7px 18px;font-size:13px;font-weight:500;font-family:'Outfit',sans-serif;
+  border:none;background:none;border-radius:8px;cursor:pointer;
+  color:var(--text2);transition:all .2s;position:relative;
+}
+.nav-item.active{
+  background:var(--surface);color:var(--text);
+  box-shadow:0 2px 10px rgba(14,165,233,.15);
+}
+.nav-item.active::after{
+  content:'';position:absolute;bottom:0;left:50%;transform:translateX(-50%);
+  width:20px;height:2px;border-radius:2px;background:var(--g1);
+}
+.nav-item:not(.active):hover{background:rgba(255,255,255,.6);color:var(--text)}
+
+.header-right{display:flex;align-items:center;gap:10px}
+
+.network-pill{
+  display:flex;align-items:center;gap:6px;
+  padding:6px 12px;border-radius:20px;
+  background:rgba(16,185,129,.1);border:1px solid rgba(16,185,129,.25);
+  font-size:12px;font-weight:500;color:#059669;
+}
+.net-dot{width:6px;height:6px;border-radius:50%;background:#10B981;animation:pulse 2s infinite;display:inline-block}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.5;transform:scale(.7)}}
+
+.wallet-btn{
+  padding:9px 20px;font-size:13px;font-weight:600;font-family:'Outfit',sans-serif;
+  border:none;border-radius:22px;cursor:pointer;
+  background:var(--g1);color:white;
+  box-shadow:0 4px 16px rgba(6,182,212,.35);
+  transition:transform .2s,box-shadow .2s;
+  white-space:nowrap;
+}
+.wallet-btn:hover{transform:translateY(-2px);box-shadow:0 6px 22px rgba(6,182,212,.5)}
+.wallet-btn.connected{background:linear-gradient(135deg,#10B981,#06B6D4)}
+
+/* ── Main ── */
+main{flex:1;padding:32px;max-width:1100px;width:100%;margin:0 auto}
+
+/* ── Metrics ── */
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:28px}
+.metric-card{
+  background:var(--surface);border:1px solid var(--border);
+  border-radius:var(--r);padding:20px 22px;
+  position:relative;overflow:hidden;
+  transition:transform .25s,box-shadow .25s;
+  cursor:pointer;
+}
+.metric-card::before{
+  content:'';position:absolute;inset:0;
+  background:var(--gsub);opacity:0;transition:opacity .3s;
+}
+.metric-card:hover{transform:translateY(-4px);box-shadow:var(--shadow2)}
+.metric-card:hover::before{opacity:1}
+.metric-accent{
+  width:36px;height:36px;border-radius:10px;
+  display:flex;align-items:center;justify-content:center;
+  margin-bottom:12px;font-size:16px;
+}
+.ma-teal{background:linear-gradient(135deg,rgba(6,182,212,.15),rgba(14,165,233,.1))}
+.ma-violet{background:linear-gradient(135deg,rgba(124,58,237,.15),rgba(14,165,233,.1))}
+.ma-emerald{background:linear-gradient(135deg,rgba(16,185,129,.15),rgba(6,182,212,.1))}
+.ma-amber{background:linear-gradient(135deg,rgba(245,158,11,.15),rgba(239,68,68,.1))}
+.metric-label{font-size:12px;color:var(--text3);text-transform:uppercase;letter-spacing:.7px;margin-bottom:6px}
+.metric-val{font-size:26px;font-weight:700;font-family:'Space Mono',monospace;letter-spacing:-1px;background:var(--g1);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.metric-sub{font-size:12px;color:var(--emerald);margin-top:4px;font-weight:500}
+
+/* ── Grid ── */
+.grid2{display:grid;grid-template-columns:1fr 1.1fr;gap:18px}
+
+/* ── Cards ── */
+.card{
+  background:var(--surface);border:1px solid var(--border);
+  border-radius:var(--r);padding:22px;
+  transition:box-shadow .25s;
+  position:relative;overflow:hidden;
+}
+.card::after{
+  content:'';position:absolute;top:0;left:0;right:0;height:2px;
+  background:var(--g1);opacity:0;transition:opacity .3s;border-radius:var(--r) var(--r) 0 0;
+}
+.card:hover::after{opacity:1}
+.card:hover{box-shadow:var(--shadow)}
+.card-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}
+.card-title{font-size:14px;font-weight:600;letter-spacing:-.2px}
+
+.badge{font-size:11px;font-weight:600;padding:4px 10px;border-radius:20px;letter-spacing:.3px}
+.b-teal{background:linear-gradient(135deg,rgba(6,182,212,.12),rgba(14,165,233,.12));color:#0284C7;border:1px solid rgba(14,165,233,.2)}
+.b-amber{background:linear-gradient(135deg,rgba(245,158,11,.12),rgba(239,68,68,.08));color:#D97706;border:1px solid rgba(245,158,11,.25)}
+.b-violet{background:linear-gradient(135deg,rgba(124,58,237,.12),rgba(14,165,233,.1));color:#7C3AED;border:1px solid rgba(124,58,237,.2)}
+.b-green{background:rgba(16,185,129,.1);color:#059669;border:1px solid rgba(16,185,129,.2)}
+
+/* ── Form ── */
+.field{margin-bottom:14px}
+.field label{display:block;font-size:12px;font-weight:600;color:var(--text3);text-transform:uppercase;letter-spacing:.6px;margin-bottom:6px}
+.field input,.field select{
+  width:100%;padding:11px 14px;font-size:14px;font-family:'Outfit',sans-serif;
+  border:1.5px solid var(--border2);border-radius:var(--r2);
+  background:var(--surface2);color:var(--text);outline:none;
+  transition:border-color .2s,box-shadow .2s,background .2s;
+  cursor:pointer;
+}
+.field input:focus,.field select:focus{
+  border-color:var(--sky);
+  box-shadow:0 0 0 3px rgba(14,165,233,.12);
+  background:white;
+}
+
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+
+.submit-btn{
+  width:100%;padding:13px;font-size:14px;font-weight:700;font-family:'Outfit',sans-serif;
+  border:none;border-radius:var(--r2);cursor:pointer;
+  background:var(--g1);color:white;margin-top:6px;
+  box-shadow:0 4px 18px rgba(6,182,212,.3);
+  transition:transform .2s,box-shadow .2s,opacity .2s;
+  letter-spacing:.3px;
+}
+.submit-btn:hover{transform:translateY(-2px);box-shadow:0 6px 26px rgba(6,182,212,.45)}
+.submit-btn:disabled{opacity:.5;cursor:not-allowed;transform:none}
+
+/* ── Intent Cards ── */
+.intent-list{display:flex;flex-direction:column;gap:10px;max-height:420px;overflow-y:auto;padding-right:4px}
+.intent-list::-webkit-scrollbar{width:4px}
+.intent-list::-webkit-scrollbar-thumb{background:var(--border2);border-radius:4px}
+
+.intent-item{
+  border:1.5px solid var(--border);border-radius:12px;
+  padding:14px 16px;background:var(--surface2);
+  position:relative;overflow:hidden;
+  transition:border-color .2s,box-shadow .2s,transform .2s;
+  cursor:pointer;
+}
+.intent-item:hover{border-color:rgba(14,165,233,.35);box-shadow:0 4px 20px rgba(14,165,233,.1);transform:translateX(2px)}
+.intent-item.live::before{
+  content:'';position:absolute;left:0;top:0;bottom:0;width:3px;
+  background:var(--g1);border-radius:12px 0 0 12px;
+  animation:livePulse 1.8s ease-in-out infinite;
+}
+@keyframes livePulse{0%,100%{opacity:1}50%{opacity:.3}}
+.intent-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.intent-pair{font-size:14px;font-weight:600;font-family:'Space Mono',monospace;letter-spacing:-.3px}
+.arr{color:var(--text3);margin:0 8px;font-size:11px}
+.intent-meta{display:flex;gap:16px;font-size:11px;color:var(--text3);margin-bottom:8px}
+.meta-val{font-weight:600;color:var(--text2)}
+.prog-wrap{height:4px;background:var(--border);border-radius:4px;margin-bottom:10px;overflow:hidden}
+.prog-bar{height:100%;border-radius:4px;background:var(--g1);transition:width .5s ease}
+.solver-row{display:flex;align-items:center;justify-content:space-between}
+.solver-name{font-size:12px;font-family:'Space Mono',monospace;color:var(--text3)}
+.solver-rate{font-size:13px;font-weight:700;color:var(--sky)}
+.fill-btn{
+  font-size:11px;font-weight:600;font-family:'Outfit',sans-serif;
+  padding:5px 14px;border-radius:20px;cursor:pointer;
+  background:linear-gradient(135deg,rgba(14,165,233,.1),rgba(6,182,212,.12));
+  border:1px solid rgba(14,165,233,.3);color:var(--sky);
+  transition:all .2s;
+}
+.fill-btn:hover{background:var(--g1);color:white;border-color:transparent;box-shadow:0 3px 12px rgba(6,182,212,.35)}
+
+/* ── Solver Leaderboard ── */
+.solver-grid{display:grid;grid-template-columns:1fr;gap:12px}
+.solver-card{
+  display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr;
+  align-items:center;gap:16px;
+  padding:16px 20px;background:var(--surface2);
+  border:1px solid var(--border);border-radius:12px;
+  transition:all .25s;cursor:pointer;
+}
+.solver-card:hover{border-color:rgba(14,165,233,.3);background:white;box-shadow:0 4px 18px rgba(14,165,233,.1)}
+.solver-head-row{display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr;gap:16px;padding:0 20px 10px;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.7px;color:var(--text3)}
+.solver-rank-pill{
+  width:26px;height:26px;border-radius:50%;
+  display:flex;align-items:center;justify-content:center;
+  font-size:11px;font-weight:700;margin-right:10px;flex-shrink:0;
+}
+.rp1{background:linear-gradient(135deg,#F59E0B,#EF4444);color:white}
+.rp2{background:linear-gradient(135deg,#94A3B8,#64748B);color:white}
+.rp3{background:rgba(205,127,50,.15);color:#92400E}
+.rp4{background:var(--surface);color:var(--text3);border:1px solid var(--border)}
+.solver-name-wrap{display:flex;align-items:center}
+.sv-name{font-size:13px;font-weight:600;font-family:'Space Mono',monospace}
+.sv-sub{font-size:11px;color:var(--text3);margin-top:2px}
+.sv-stat{font-size:14px;font-weight:700;font-family:'Space Mono',monospace}
+.sv-stat.teal{color:var(--sky)}
+.sv-stat.green{color:var(--emerald)}
+
+/* ── History ── */
+.history-list{display:flex;flex-direction:column}
+.hist-row{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:13px 0;border-bottom:1px solid var(--border);
+  cursor:pointer;transition:all .2s;
+}
+.hist-row:hover{padding-left:6px}
+.hist-row:last-child{border-bottom:none}
+.hist-left{display:flex;align-items:center;gap:12px}
+.hist-icon{
+  width:34px;height:34px;border-radius:9px;flex-shrink:0;
+  display:flex;align-items:center;justify-content:center;font-size:14px;
+  background:linear-gradient(135deg,rgba(14,165,233,.1),rgba(6,182,212,.08));
+}
+.hist-swap{font-size:13px;font-weight:600}
+.hist-hash{font-size:11px;color:var(--text3);font-family:'Space Mono',monospace;margin-top:2px}
+.hist-right{text-align:right}
+.hist-solver{font-size:12px;color:var(--sky);font-weight:500}
+.hist-time{font-size:11px;color:var(--text3);margin-top:2px}
+
+/* ── Toast ── */
+#toast{
+  position:fixed;bottom:28px;right:28px;z-index:9000;
+  background:white;border:1px solid var(--border);
+  border-radius:14px;padding:14px 18px;
+  box-shadow:0 8px 40px rgba(0,0,0,.12);
+  display:flex;align-items:center;gap:12px;
+  transform:translateY(100px) scale(.95);opacity:0;
+  transition:all .35s cubic-bezier(.34,1.56,.64,1);
+  pointer-events:none;max-width:320px;
+}
+#toast.show{transform:translateY(0) scale(1);opacity:1}
+.toast-icon{width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.ti-teal{background:linear-gradient(135deg,rgba(6,182,212,.15),rgba(14,165,233,.1))}
+.ti-amber{background:rgba(245,158,11,.1)}
+.toast-msg{font-size:13px;font-weight:500}
+.toast-sub{font-size:11px;color:var(--text3);margin-top:2px}
+
+/* ── Empty/Loading ── */
+.empty{text-align:center;padding:40px 20px;color:var(--text3)}
+.empty-icon{font-size:32px;margin-bottom:10px}
+.empty-msg{font-size:13px}
+.loading{text-align:center;padding:40px;color:var(--text3);font-size:14px}
+
+/* ── Error/Success ── */
+.msg-error{
+  color:#DC2626;font-size:13px;padding:10px 14px;
+  background:rgba(220,38,38,.06);border:1px solid rgba(220,38,38,.2);
+  border-radius:8px;margin-bottom:12px;
+}
+.msg-success{
+  color:#059669;font-size:13px;padding:10px 14px;
+  background:rgba(16,185,129,.08);border:1px solid rgba(16,185,129,.2);
+  border-radius:8px;margin-bottom:12px;
+}
+
+/* ── Stat boxes ── */
+.stat-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:20px}
+.stat-box{
+  background:var(--surface2);border:1px solid var(--border);
+  border-radius:10px;padding:16px;text-align:center;
+}
+.stat-box .stat-value{font-size:22px;font-weight:700;font-family:'Space Mono',monospace;background:var(--g1);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.stat-box .stat-label{font-size:11px;color:var(--text3);margin-top:4px;text-transform:uppercase;letter-spacing:.5px}
+
+/* ── Tab panels ── */
+.tab-panel{display:none}
+.tab-panel.active{display:block}
+
+/* ── Faucet btn ── */
+.faucet-btn{
+  font-size:12px;font-weight:600;font-family:'Outfit',sans-serif;
+  padding:7px 16px;border-radius:20px;cursor:pointer;
+  background:linear-gradient(135deg,rgba(124,58,237,.1),rgba(14,165,233,.1));
+  border:1px solid rgba(124,58,237,.25);color:var(--violet);
+  transition:all .2s;margin-bottom:14px;
+}
+.faucet-btn:hover{background:var(--g2);color:white;border-color:transparent}
+=== src/components/SubmitIntent.jsx ===
+import { useState } from 'react'
+import { ethers } from 'ethers'
+import { ADDRESSES, REGISTRY_ABI, ERC20_ABI } from '../contracts.js'
+
+/**
+ * SubmitIntent Component
+ * User declares what they want — not how to get it
+ * This is the core UX improvement over traditional DEXs
+ */
+function SubmitIntent({ signer, account, marketRate, showToast, onIntentSubmitted }) {
+  const [tokenIn,       setTokenIn]       = useState(ADDRESSES.tokenIn)
+  const [tokenOut,      setTokenOut]      = useState(ADDRESSES.tokenOut)
+  const [amountIn,      setAmountIn]      = useState('')
+  const [minAmountOut,  setMinAmountOut]  = useState('')
+  const [expirySeconds, setExpirySeconds] = useState('300')
+  const [loading,       setLoading]       = useState(false)
+  const [error,         setError]         = useState(null)
+  const [success,       setSuccess]       = useState(null)
+
+  const handleAmountInChange = (val) => {
+    setAmountIn(val)
+    if (marketRate && val) {
+      const suggested = (parseFloat(val) * marketRate * 0.99).toFixed(2)
+      setMinAmountOut(suggested)
+    }
+  }
+  const getTestTokenA = async () => {
+    try {
+      const tokenInContract = new ethers.Contract(
+        ADDRESSES.tokenIn,
+        ERC20_ABI,
+        signer
+      )
+      const tx = await tokenInContract.mint(
+        account,
+        ethers.parseEther("1000")
+      )
+      await tx.wait()
+      if (showToast) showToast('Minted 1000 TKA ✓', 'Test tokens added to your wallet', 'teal')
+    } catch (err) {
+      if (showToast) showToast('Mint failed', err.reason || err.message, 'amber')
+    }
+  }
+  const submit = async () => {
+    setLoading(true)
+    setError(null)
+    setSuccess(null)
+
+    try {
+      // Connect to Registry contract
+      const registry = new ethers.Contract(
+        ADDRESSES.registry,
+        REGISTRY_ABI,
+        signer
+      )
+
+      // Connect to tokenIn ERC20 contract
+      const tokenInContract = new ethers.Contract(
+        tokenIn,
+        ERC20_ABI,
+        signer
+      )
+
+      const parsedAmountIn     = ethers.parseEther(amountIn)
+      const parsedMinAmountOut = ethers.parseEther(minAmountOut)
+
+      // Step 1: Approve Settlement to spend user's tokenIn
+      // User must approve before Registry can move their tokens
+      console.log("Approving tokenIn...")
+      const approveTx = await tokenInContract.approve(
+        ADDRESSES.settlement,
+        parsedAmountIn
+      )
+      await approveTx.wait()
+      console.log("Approved!")
+
+      // Step 2: Submit the intent
+      // User only specifies WHAT they want — not HOW
+      console.log("Submitting intent...")
+      const tx = await registry.submitIntent(
+        tokenIn,
+        tokenOut,
+        parsedAmountIn,
+        parsedMinAmountOut,
+        parseInt(expirySeconds)
+      )
+      const receipt = await tx.wait()
+
+      // Get intent ID by reading intentCount from contract
+      // This is simpler and more reliable than parsing logs
+      const intentId = await registry.intentCount()
+      const idStr = intentId.toString()
+     setSuccess(`Intent #${idStr} submitted successfully!`)
+      setAmountIn('')
+      setMinAmountOut('')
+      if (onIntentSubmitted) onIntentSubmitted()
+    } catch (err) {
+      setError(err.reason || err.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <div className="card">
+      <div className="card-head">
+        <div className="card-title">Submit Intent</div>
+        <span className="badge b-teal">ERC-7521</span>
+      </div>
+
+      {error   && <div className="msg-error">{error}</div>}
+      {success && <div className="msg-success">{success}</div>}
+
+      <button className="faucet-btn" onClick={getTestTokenA}>
+        ✦ Get 1000 TKA (test faucet)
+      </button>
+
+      <div className="field">
+        <label>From Token (TKA) <span style={{color:'var(--emerald)',fontSize:'10px'}}>locked</span></label>
+        <input
+          value={`TKA — ${tokenIn.slice(0,10)}...`}
+          readOnly
+          style={{
+            color:'var(--text3)',
+            cursor:'not-allowed',
+            background:'var(--surface2)'
+          }}
+        />
+      </div>
+
+      <div className="field">
+        <label>To Token (TKB) <span style={{color:'var(--emerald)',fontSize:'10px'}}>locked</span></label>
+        <input
+          value={`TKB — ${tokenOut.slice(0,10)}...`}
+          readOnly
+          style={{
+            color:'var(--text3)',
+            cursor:'not-allowed',
+            background:'var(--surface2)'
+          }}
+        />
+      </div>
+
+      <div className="row2">
+        <div className="field">
+          <label>You Send</label>
+          <input
+            type="number"
+            value={amountIn}
+            onChange={e => handleAmountInChange(e.target.value)}
+            placeholder="0.0"
+          />
+        </div>
+        <div className="field">
+          <label>
+            Min. Receive{' '}
+            {marketRate
+              ? <span style={{color:'var(--sky)',fontWeight:400,fontSize:'10px'}}>
+                  suggested: {(parseFloat(amountIn||0) * marketRate * 0.99).toFixed(2)}
+                </span>
+              : <span style={{color:'var(--text3)',fontWeight:400,fontSize:'10px'}}>
+                  no rate yet — enter manually
+                </span>
+            }
+          </label>          <input
+            type="number"
+            value={minAmountOut}
+            onChange={e => setMinAmountOut(e.target.value)}
+            placeholder="0.0"
+          />
+        </div>
+      </div>
+
+      <div className="row2">
+        <div className="field">
+          <label>Deadline (seconds)</label>
+          <input
+            type="number"
+            value={expirySeconds}
+            onChange={e => setExpirySeconds(e.target.value)}
+            placeholder="300"
+          />
+        </div>
+        <div className="field">
+          <label>Your intent</label>
+          <input
+            readOnly
+            value={amountIn && minAmountOut ? `${amountIn} TKA → ${minAmountOut} TKB min` : '—'}
+            style={{color:'var(--sky)',fontWeight:500}}
+          />
+        </div>
+      </div>
+
+      <button
+        className="submit-btn"
+        onClick={submit}
+        disabled={loading || !amountIn || !minAmountOut}
+      >
+        {loading ? 'Signing...' : '✦ Sign & Submit Intent'}
+      </button>
+    </div>
+  )
+}
+
+export default SubmitIntent
+=== src/components/OpenIntents.jsx ===
+import { useState, useEffect } from 'react'
+import { ethers } from 'ethers'
+import { ADDRESSES, REGISTRY_ABI, SETTLEMENT_ABI, STATUS, STATUS_COLOR } from '../contracts.js'
+
+/**
+ * OpenIntents Component
+ * Shows all currently open intents
+ * Solvers can see and claim them here
+ */
+function OpenIntents({ signer, account, showToast, refreshTrigger }) {
+  const [myClaimed, setMyClaimed] = useState({})
+  const [intents, setIntents] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [fees,    setFees]    = useState({})
+  const [claiming, setClaiming] = useState(null)
+  const [error,   setError]   = useState(null)
+  const [success, setSuccess] = useState(null)
+  const [isSolver, setIsSolver] = useState(false)
+  const [solverStake, setSolverStake] = useState(0n)
+  // Load open intents on mount
+  useEffect(() => {
+    loadIntents()
+    const interval = setInterval(loadIntents, 15000)
+    return () => clearInterval(interval)
+  }, [refreshTrigger])
+
+  const loadIntents = async () => {
+    try {
+      const registry = new ethers.Contract(
+        ADDRESSES.registry,
+        REGISTRY_ABI,
+        signer
+      )
+
+      const settlement = new ethers.Contract(
+        ADDRESSES.settlement,
+        SETTLEMENT_ABI,
+        signer
+      )
+
+      // Check if current account is a registered solver
+      const profile = await registry.getSolverProfile(account)
+      setIsSolver(profile.registered)
+      setSolverStake(profile.stake)
+
+      // Get total intent count FIRST before using it
+      const count = await registry.intentCount()
+      const total = Number(count)
+
+      if (total === 0) {
+        setIntents([])
+        setLoading(false)
+        return
+      }
+
+      // Track which intents current account has already claimed
+      const claimedMap = {}
+      for (let i = 1; i <= total; i++) {
+        const winner = await settlement.auctionWinner(i)
+        if (winner.toLowerCase() === account.toLowerCase()) {
+          claimedMap[i] = true
+        }
+      }
+      setMyClaimed(claimedMap)
+
+      // Load all intents and filter open ones
+      const loaded = []
+      const loadedFees = {}
+
+      for (let i = 1; i <= total; i++) {
+        const intent = await registry.getIntent(i)
+        const isOpen = await registry.isIntentOpen(i)
+
+        if (isOpen) {
+          loaded.push({
+            id:           intent.id,
+            user:         intent.user,
+            tokenIn:      intent.tokenIn,
+            tokenOut:     intent.tokenOut,
+            amountIn:     intent.amountIn,
+            minAmountOut: intent.minAmountOut,
+            expiry:       intent.expiry,
+            status:       intent.status,
+            solver:       intent.solver,
+            createdAt:    intent.createdAt,
+          })
+          const fee = await settlement.getCurrentFeeBps(i)
+          loadedFees[i] = Number(fee)
+        }
+      }
+
+      setIntents(loaded)
+      setFees(loadedFees)
+
+    } catch (err) {
+      console.error(err)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const claimAuction = async (intentId) => {
+    setClaiming(intentId)
+    setError(null)
+    setSuccess(null)
+
+    try {
+      const settlement = new ethers.Contract(
+        ADDRESSES.settlement,
+        SETTLEMENT_ABI,
+        signer
+      )
+
+      const tx = await settlement.claimAuction(intentId)
+      await tx.wait()
+
+      setSuccess(`Auction claimed for Intent #${intentId}! Go to Solver Dashboard to settle.`)
+      loadIntents()
+
+    } catch (err) {
+      setError(err.reason || err.message)
+    } finally {
+      setClaiming(null)
+    }
+  }
+
+  const formatAmount = (wei) => {
+    return parseFloat(ethers.formatEther(wei)).toFixed(2)
+  }
+
+  const formatAddress = (addr) => {
+    return `${addr.slice(0, 6)}...${addr.slice(-4)}`
+  }
+
+  const formatExpiry = (expiry) => {
+    const now = Math.floor(Date.now() / 1000)
+    const remaining = Number(expiry) - now
+    if (remaining <= 0) return 'Expired'
+    if (remaining < 60) return `${remaining}s`
+    return `${Math.floor(remaining / 60)}m ${remaining % 60}s`
+  }
+
+  const getFeeColor = (bps) => {
+    if (bps >= 80) return '#22c55e'
+    if (bps >= 40) return '#f59e0b'
+    return '#ef4444'
+  }
+
+  if (loading) return <div className="loading">Loading open intents...</div>
+
+  return (
+    <div className="card">
+      <div className="card-head">
+        <div className="card-title">Open Intents</div>
+        <div style={{display:'flex',gap:'8px',alignItems:'center'}}>
+          <span className="badge b-amber">{intents.length} pending</span>
+          <button className="fill-btn" onClick={loadIntents}>Refresh</button>
+        </div>
+      </div>
+      <p style={{color:'var(--text3)',fontSize:'13px',marginBottom:'16px'}}>
+        Claim an intent to fulfill it and earn a solver fee.
+      </p>
+
+      {error   && <div className="msg-error">{error}</div>}
+      {success && <div className="msg-success">{success}</div>}
+
+      {intents.length === 0 ? (
+        <div className="empty">
+          <div className="empty-icon">🔮</div>
+          <div className="empty-msg">No open intents — submit one above</div>
+        </div>
+      ) : (
+        <div className="intent-list">
+          {intents.map((intent) => (
+            <div key={intent.id.toString()} className="intent-item live">
+              <div className="intent-top">
+                <div className="intent-pair">
+                  {formatAmount(intent.amountIn)} TKA
+                  <span className="arr">→</span>
+                  {formatAmount(intent.minAmountOut)} TKB min
+                </div>
+                <span className="badge b-amber">{formatExpiry(intent.expiry)}</span>
+              </div>
+
+              <div className="intent-meta">
+                <span>id <span className="meta-val">#{intent.id.toString()}</span></span>
+                <span>from <span className="meta-val">{formatAddress(intent.user)}</span></span>
+              </div>
+
+              <div className="prog-wrap">
+                <div className="prog-bar" style={{
+                  width: `${Math.min(100, (fees[intent.id.toString()]||5) / 100 * 100)}%`
+                }}/>
+              </div>
+
+              <div className="solver-row">
+                <span className="solver-name">
+                  fee: {fees[intent.id.toString()]||0} bps ({((fees[intent.id.toString()]||0)/100).toFixed(2)}%) · decaying
+                </span>
+                <span className="solver-rate">
+                  {formatAmount(intent.amountIn)} TKA
+                </span>
+                {intent.user.toLowerCase() !== account.toLowerCase() && (
+                myClaimed[intent.id.toString()] ? (
+                  <span className="badge b-green">
+                    Claimed ✓ → Solver Dashboard
+                  </span>
+                ) : !isSolver ? (
+                  <span style={{fontSize:'11px',color:'var(--text3)'}}>
+                    Register as solver to fill
+                  </span>
+                ) : solverStake === 0n ? (
+                  <span style={{
+                    fontSize:'11px',
+                    color:'#DC2626',
+                    background:'rgba(239,68,68,.08)',
+                    border:'1px solid rgba(239,68,68,.2)',
+                    padding:'4px 10px',
+                    borderRadius:'20px',
+                    fontWeight:'600'
+                  }}>
+                    ⚠ Stake slashed — top up in Solver Dashboard
+                  </span>
+                ) : (
+                  <button
+                    className="fill-btn"
+                    onClick={() => claimAuction(intent.id.toString())}
+                    disabled={claiming === intent.id.toString()}
+                  >
+                    {claiming === intent.id.toString() ? 'Claiming...' : 'Fill ↗'}
+                  </button>
+                )
+              )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default OpenIntents
+=== src/components/SolverDashboard.jsx ===
+import { useState, useEffect } from 'react'
+import { ethers } from 'ethers'
+import {
+  ADDRESSES,
+  REGISTRY_ABI,
+  SETTLEMENT_ABI,
+  ERC20_ABI,
+  STATUS,
+  STATUS_COLOR
+} from '../contracts.js'
+
+/**
+ * SolverDashboard Component
+ * Solvers can:
+ * 1. Register with stake
+ * 2. See intents they have claimed
+ * 3. Settle claimed intents to earn fees
+ */
+function SolverDashboard({ signer, account }) {
+
+  const [profile,    setProfile]    = useState(null)
+  const [claimed,    setClaimed]    = useState([])
+  const [loading,    setLoading]    = useState(true)
+  const [settling,   setSettling]   = useState(null)
+  const [registering, setRegistering] = useState(false)
+  const [error,      setError]      = useState(null)
+  const [success,    setSuccess]    = useState(null)
+  const [amountOut,  setAmountOut]  = useState({})
+
+  useEffect(() => {
+    loadProfile()
+  }, [account])
+
+  const loadProfile = async () => {
+    try {
+      const registry   = new ethers.Contract(ADDRESSES.registry,   REGISTRY_ABI,   signer)
+      const settlement = new ethers.Contract(ADDRESSES.settlement, SETTLEMENT_ABI, signer)
+
+      // Load solver profile
+      const _profile = await registry.getSolverProfile(account)
+      setProfile(_profile)
+
+      // Load all intents claimed by this solver
+      const count = await registry.intentCount()
+      const total = Number(count)
+      const claimedIntents = []
+
+    for (let i = 1; i <= total; i++) {
+      const winner = await settlement.auctionWinner(i)
+      if (winner.toLowerCase() === account.toLowerCase()) {
+        const intent = await registry.getIntent(i)
+        const fee    = await settlement.getCurrentFeeBps(i)
+        claimedIntents.push({
+          id:           intent.id,
+          user:         intent.user,
+          tokenIn:      intent.tokenIn,
+          tokenOut:     intent.tokenOut,
+          amountIn:     intent.amountIn,
+          minAmountOut: intent.minAmountOut,
+          expiry:       intent.expiry,
+          status:       intent.status,
+          solver:       intent.solver,
+          createdAt:    intent.createdAt,
+          currentFee:   Number(fee)
+        })
+      }
+    }
+
+      setClaimed(claimedIntents)
+
+    } catch (err) {
+      console.error(err)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const registerSolver = async () => {
+    setRegistering(true)
+    setError(null)
+    setSuccess(null)
+
+    try {
+      const registry = new ethers.Contract(
+        ADDRESSES.registry,
+        REGISTRY_ABI,
+        signer
+      )
+
+      const stake = ethers.parseEther("0.01")
+      const tx = await registry.registerSolver({ value: stake })
+      await tx.wait()
+
+      setSuccess("Registered as solver with 0.01 ETH stake!")
+      loadProfile()
+
+    } catch (err) {
+      setError(err.reason || err.message)
+    } finally {
+      setRegistering(false)
+    }
+  }
+
+  const getTestTokens = async () => {
+    try {
+      const tokenOutContract = new ethers.Contract(
+        ADDRESSES.tokenOut,
+        ERC20_ABI,
+        signer
+      )
+      const tx = await tokenOutContract.mint(
+        account,
+        ethers.parseEther("1000")
+      )
+      await tx.wait()
+      setSuccess("Minted 1000 TKB to your account!")
+      loadProfile()
+    } catch (err) {
+      setError(err.reason || err.message)
+    }
+  }
+
+  const settleIntent = async (intentId) => {
+    setSettling(intentId)
+    setError(null)
+    setSuccess(null)
+
+    try {
+      const settlement = new ethers.Contract(
+        ADDRESSES.settlement,
+        SETTLEMENT_ABI,
+        signer
+      )
+
+      const tokenOutContract = new ethers.Contract(
+        ADDRESSES.tokenOut,
+        ERC20_ABI,
+        signer
+      )
+
+      const amount = ethers.parseEther(amountOut[intentId] || "0")
+
+      // Approve Settlement to move solver's tokenOut
+      console.log("Approving tokenOut...")
+      const approveTx = await tokenOutContract.approve(
+        ADDRESSES.settlement,
+        amount
+      )
+      await approveTx.wait()
+
+      // Settle the intent
+      console.log("Settling intent...")
+      const tx = await settlement.settleIntent(intentId, amount)
+      await tx.wait()
+
+      setSuccess(`Intent #${intentId} settled successfully! Fee earned.`)
+      loadProfile()
+
+    } catch (err) {
+      setError(err.reason || err.message)
+    } finally {
+      setSettling(null)
+    }
+  }
+
+  const formatAmount = (wei) => parseFloat(ethers.formatEther(wei)).toFixed(2)
+  const formatAddress = (addr) => `${addr.slice(0, 6)}...${addr.slice(-4)}`
+  const formatExpiry = (expiry) => {
+    const now = Math.floor(Date.now() / 1000)
+    const remaining = Number(expiry) - now
+    if (remaining <= 0) return 'Expired'
+    if (remaining < 60) return `${remaining}s`
+    return `${Math.floor(remaining / 60)}m ${remaining % 60}s`
+  }
+
+  if (loading) return <div className="loading">Loading solver dashboard...</div>
+
+  return (
+    <div>
+      {/* Solver Profile */}
+      <div className="card" style={{marginBottom:'18px'}}>
+        <div className="card-head">
+          <div className="card-title">Solver Profile</div>
+          <span className="badge b-violet">Live Competition</span>
+        </div>
+
+        {error   && <div className="msg-error">{error}</div>}
+        {success && <div className="msg-success">{success}</div>}
+
+        {profile && profile.registered ? (
+          <>
+            <div className="stat-grid">
+              <div className="stat-box">
+                <div className="stat-value">{profile.fulfilled.toString()}</div>
+                <div className="stat-label">Fulfilled</div>
+              </div>
+              <div className="stat-box">
+                <div className="stat-value" style={{color:'#EF4444',WebkitTextFillColor:'#EF4444'}}>
+                  {profile.failed.toString()}
+                </div>
+                <div className="stat-label">Failed</div>
+              </div>
+              <div className="stat-box">
+                <div className="stat-value" style={{
+                  color: profile.stake.toString() !== '0' ? 'var(--emerald)' : '#EF4444',
+                  WebkitTextFillColor: profile.stake.toString() !== '0' ? 'var(--emerald)' : '#EF4444'
+                }}>
+                  {formatAmount(profile.stake)} ETH
+                </div>
+                <div className="stat-label">
+                  {profile.stake.toString() === '0' ? 'Stake ⚠ slashed' : 'Stake'}
+                </div>
+              </div>
+            </div>
+            {/* Slashed warning + top up button */}
+            {profile.stake.toString() === '0' ? (
+              <div style={{
+                background:'rgba(239,68,68,.06)',
+                border:'1px solid rgba(239,68,68,.2)',
+                borderRadius:'10px',
+                padding:'14px 16px',
+                marginBottom:'14px'
+              }}>
+                <div style={{fontSize:'13px',color:'#DC2626',fontWeight:'600',marginBottom:'6px'}}>
+                  ⚠ Your stake was slashed
+                </div>
+                <div style={{fontSize:'12px',color:'var(--text3)',marginBottom:'12px'}}>
+                  You claimed an intent but failed to settle it.
+                  Top up your stake (0.01 ETH) to continue solving.
+                </div>
+                <button
+                  className="submit-btn"
+                  onClick={registerSolver}
+                  disabled={registering}
+                  style={{marginTop:'0'}}
+                >
+                  {registering ? 'Topping up...' : '↑ Top Up Stake (0.01 ETH)'}
+                </button>
+              </div>
+            ) : (
+              <p style={{fontSize:'13px',color:'var(--emerald)',marginBottom:'12px'}}>
+                ✅ Registered solver — you can claim and settle intents
+              </p>
+            )}
+
+            <button className="faucet-btn" onClick={getTestTokens}>
+              ✦ Get 1000 TKB (test faucet)
+            </button>
+          </>
+        ) : (
+          <>
+            <p style={{color:'var(--text2)',fontSize:'13px',marginBottom:'10px'}}>
+              Stake 0.01 ETH to start fulfilling intents and earning fees.
+            </p>
+            <p style={{color:'#D97706',fontSize:'13px',marginBottom:'16px'}}>
+              ⚠️ Your stake is slashed if you claim but fail to settle.
+            </p>
+            <button className="submit-btn" onClick={registerSolver} disabled={registering}>
+              {registering ? 'Registering...' : '✦ Register as Solver (0.01 ETH)'}
+            </button>
+          </>
+        )}
+      </div>
+
+      {/* Claimed Intents */}
+      {profile && profile.registered && (
+        <div className="card">
+          <div className="card-head">
+            <div className="card-title">Claimed Intents</div>
+            <button className="fill-btn" onClick={loadProfile}>Refresh</button>
+          </div>
+          <p style={{color:'var(--text3)',fontSize:'13px',marginBottom:'16px'}}>
+            Settle before expiry to earn your fee. Late = slashed.
+          </p>
+
+          {claimed.length === 0 ? (
+            <div className="empty">
+              <div className="empty-icon">🎯</div>
+              <div className="empty-msg">No claimed intents — go to Open Intents to claim one</div>
+            </div>
+          ) : (
+            <div className="intent-list" style={{maxHeight:'none'}}>
+              {claimed.map((intent) => (
+                <div key={intent.id.toString()} className={`intent-item${Number(intent.status)===0?' live':''}`}>
+                  <div className="intent-top">
+                    <div className="intent-pair">
+                      {formatAmount(intent.amountIn)} TKA
+                      <span className="arr">→</span>
+                      {formatAmount(intent.minAmountOut)} TKB min
+                    </div>
+                    <span className={`badge ${Number(intent.status)===0?'b-teal':Number(intent.status)===1?'b-green':'b-amber'}`}>
+                      {Number(intent.status)===0?'Open':Number(intent.status)===1?'Fulfilled':'Expired'}
+                    </span>
+                  </div>
+
+                  <div className="intent-meta">
+                    <span>id <span className="meta-val">#{intent.id.toString()}</span></span>
+                    <span>expires <span className="meta-val" style={{
+                      color: Number(intent.expiry) < Date.now()/1000 ? '#EF4444' : 'var(--emerald)'
+                    }}>{formatExpiry(intent.expiry)}</span></span>
+                    <span>your fee <span className="meta-val" style={{color:'var(--sky)'}}>
+                      {intent.currentFee} bps ({(intent.currentFee/100).toFixed(2)}%)
+                    </span></span>
+                  </div>
+
+                  <div className="prog-wrap">
+                    <div className="prog-bar" style={{width:`${Math.min(100,intent.currentFee)}%`}}/>
+                  </div>
+
+                  {Number(intent.status) === 0 && (
+                    profile.stake.toString() === '0' ? (
+                      <div style={{
+                        fontSize:'12px',
+                        color:'#DC2626',
+                        padding:'8px 12px',
+                        background:'rgba(239,68,68,.06)',
+                        borderRadius:'8px',
+                        border:'1px solid rgba(239,68,68,.15)'
+                      }}>
+                        ⚠ Cannot settle — stake slashed. Top up stake above first.
+                      </div>
+                    ) : (
+                      <div className="solver-row">
+                        <div className="field" style={{flex:1,margin:0,marginRight:'10px'}}>
+                          <input
+                            type="number"
+                            placeholder={`Min: ${formatAmount(intent.minAmountOut)} TKB`}
+                            value={amountOut[intent.id.toString()] || ''}
+                            onChange={e => setAmountOut({
+                              ...amountOut,
+                              [intent.id.toString()]: e.target.value
+                            })}
+                            style={{margin:0}}
+                          />
+                        </div>
+                        <button
+                          className="fill-btn"
+                          onClick={() => settleIntent(intent.id.toString())}
+                          disabled={settling === intent.id.toString() || !amountOut[intent.id.toString()]}
+                          style={{whiteSpace:'nowrap'}}
+                        >
+                          {settling === intent.id.toString() ? 'Settling...' : 'Settle ↗'}
+                        </button>
+                      </div>
+                    )
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default SolverDashboard
+=== src/components/MyIntents.jsx ===
+import { useState, useEffect } from 'react'
+import { ethers } from 'ethers'
+import {
+  ADDRESSES,
+  REGISTRY_ABI,
+  SETTLEMENT_ABI,
+  STATUS,
+  STATUS_COLOR
+} from '../contracts.js'
+
+/**
+ * MyIntents Component
+ * Shows the connected user's full intent history
+ * With ability to cancel open intents or trigger expiry
+ */
+function MyIntents({ signer, account }) {
+
+  const [intents,    setIntents]    = useState([])
+  const [loading,    setLoading]    = useState(true)
+  const [cancelling, setCancelling] = useState(null)
+  const [expiring,   setExpiring]   = useState(null)
+  const [error,      setError]      = useState(null)
+  const [success,    setSuccess]    = useState(null)
+
+  useEffect(() => {
+    loadMyIntents()
+  }, [account])
+
+  const loadMyIntents = async () => {
+    try {
+      const registry   = new ethers.Contract(ADDRESSES.registry,   REGISTRY_ABI,   signer)
+      const settlement = new ethers.Contract(ADDRESSES.settlement, SETTLEMENT_ABI, signer)
+
+      // Get all intent IDs for this user
+      const ids = await registry.getUserIntents(account)
+
+      if (ids.length === 0) {
+        setIntents([])
+        setLoading(false)
+        return
+      }
+
+      // Load full data for each intent
+      const loaded = []
+      for (const id of ids) {
+        const intent = await registry.getIntent(id)
+        const winner = await settlement.auctionWinner(id)
+        loaded.push({
+        id:           intent.id,
+        user:         intent.user,
+        tokenIn:      intent.tokenIn,
+        tokenOut:     intent.tokenOut,
+        amountIn:     intent.amountIn,
+        minAmountOut: intent.minAmountOut,
+        expiry:       intent.expiry,
+        status:       intent.status,
+        solver:       intent.solver,
+        createdAt:    intent.createdAt,
+        auctionWinner: winner
+      })
+      }
+
+      // Sort by ID descending — newest first
+      loaded.sort((a, b) => Number(b.id) - Number(a.id))
+      setIntents(loaded)
+
+    } catch (err) {
+      console.error(err)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const cancelIntent = async (intentId) => {
+    setCancelling(intentId)
+    setError(null)
+    setSuccess(null)
+
+    try {
+      const registry = new ethers.Contract(
+        ADDRESSES.registry,
+        REGISTRY_ABI,
+        signer
+      )
+      const tx = await registry.cancelIntent(intentId)
+      await tx.wait()
+      setSuccess(`Intent #${intentId} cancelled.`)
+      loadMyIntents()
+
+    } catch (err) {
+      setError(err.reason || err.message)
+    } finally {
+      setCancelling(null)
+    }
+  }
+
+  const triggerExpiry = async (intentId) => {
+    setExpiring(intentId)
+    setError(null)
+    setSuccess(null)
+
+    try {
+      const settlement = new ethers.Contract(
+        ADDRESSES.settlement,
+        SETTLEMENT_ABI,
+        signer
+      )
+      const tx = await settlement.triggerExpiry(intentId)
+      await tx.wait()
+      setSuccess(`Intent #${intentId} expired. ${
+        'Solver slashed if they had claimed it.'
+      }`)
+      loadMyIntents()
+
+    } catch (err) {
+      setError(err.reason || err.message)
+    } finally {
+      setExpiring(null)
+    }
+  }
+
+  const formatAmount  = (wei) => parseFloat(ethers.formatEther(wei)).toFixed(2)
+  const formatAddress = (addr) => `${addr.slice(0, 6)}...${addr.slice(-4)}`
+  const formatDate    = (ts) => new Date(Number(ts) * 1000).toLocaleString()
+  const isExpired     = (expiry) => Math.floor(Date.now() / 1000) > Number(expiry)
+  const formatExpiry  = (expiry) => {
+    const now = Math.floor(Date.now() / 1000)
+    const remaining = Number(expiry) - now
+    if (remaining <= 0) return 'Expired'
+    if (remaining < 60) return `${remaining}s remaining`
+    return `${Math.floor(remaining / 60)}m ${remaining % 60}s remaining`
+  }
+
+  if (loading) return <div className="loading">Loading your intents...</div>
+
+  return (
+    <div>
+      <div className="card">
+        <div className="card-head">
+          <div className="card-title">My Intents</div>
+          <button className="fill-btn" onClick={loadMyIntents}>Refresh</button>
+        </div>
+        <p style={{color:'var(--text3)',fontSize:'13px'}}>
+          Your full intent history. All stored permanently on-chain.
+        </p>
+      </div>
+
+      {error   && <div className="msg-error">{error}</div>}
+      {success && <div className="msg-success">{success}</div>}
+
+      {intents.length === 0 ? (
+        <div className="empty">
+          <div className="empty-icon">🔮</div>
+          <div className="empty-msg">No intents yet — submit one from the Swap tab</div>
+        </div>
+      ) : (
+        <div className="intent-list" style={{maxHeight:'none'}}>
+          {intents.map((intent) => (
+            <div key={intent.id.toString()} className={`intent-item${Number(intent.status)===0?' live':''}`}>
+              <div className="intent-top">
+                <div className="intent-pair">
+                  {formatAmount(intent.amountIn)} TKA
+                  <span className="arr">→</span>
+                  {formatAmount(intent.minAmountOut)} TKB
+                </div>
+                <span className={`badge ${
+                  Number(intent.status)===0 ? 'b-teal' :
+                  Number(intent.status)===1 ? 'b-green' :
+                  Number(intent.status)===2 ? 'b-amber' : 'b-violet'
+                }`}>
+                  {STATUS[Number(intent.status)]}
+                </span>
+              </div>
+
+              <div className="intent-meta">
+                <span>id <span className="meta-val">#{intent.id.toString()}</span></span>
+                <span>submitted <span className="meta-val">{formatDate(intent.createdAt)}</span></span>
+                <span>deadline <span className="meta-val" style={{
+                  color: isExpired(intent.expiry) ? '#EF4444' : 'var(--emerald)'
+                }}>{formatExpiry(intent.expiry)}</span></span>
+              </div>
+
+              {Number(intent.status) === 1 && (
+                <div className="solver-row" style={{marginBottom:'8px'}}>
+                  <span className="solver-name">Fulfilled by</span>
+                  <span className="solver-rate">{formatAddress(intent.solver)}</span>
+                </div>
+              )}
+
+              {Number(intent.status) === 0 &&
+               intent.auctionWinner !== ethers.ZeroAddress && (
+                <div className="solver-row" style={{marginBottom:'8px'}}>
+                  <span className="solver-name">Solver working</span>
+                  <span className="solver-rate">{formatAddress(intent.auctionWinner)}</span>
+                </div>
+              )}
+
+              <div className="solver-row">
+                <span/>
+                <div style={{display:'flex',gap:'8px'}}>
+                  {Number(intent.status) === 0 && (
+                    <button
+                      className="fill-btn"
+                      style={{background:'rgba(239,68,68,.08)',borderColor:'rgba(239,68,68,.3)',color:'#DC2626'}}
+                      onClick={() => cancelIntent(intent.id.toString())}
+                      disabled={cancelling === intent.id.toString()}
+                    >
+                      {cancelling === intent.id.toString() ? 'Cancelling...' : 'Cancel ✕'}
+                    </button>
+                  )}
+                  {Number(intent.status) === 0 && isExpired(intent.expiry) && (
+                    <button
+                      className="fill-btn"
+                      onClick={() => triggerExpiry(intent.id.toString())}
+                      disabled={expiring === intent.id.toString()}
+                    >
+                      {expiring === intent.id.toString() ? 'Processing...' : 'Trigger Expiry ↗'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default MyIntents
+=== src/components/ExchangeRate.jsx ===
+import { useState, useEffect, useRef } from 'react'
+import { ethers } from 'ethers'
+import { ADDRESSES, REGISTRY_ABI } from '../contracts.js'
+
+/**
+ * ExchangeRate Component
+ * Derives live market rate from on-chain settlement history
+ * Animated price ticker + sparkline chart
+ *
+ * NOVEL FEATURE:
+ * Production systems use Chainlink price feeds (external oracle)
+ * Our system derives price from its OWN settlement history
+ * The audit trail becomes the price oracle — fully on-chain
+ */
+function ExchangeRate({ signer, account, onRateUpdate }) {
+
+  const [rate,        setRate]        = useState(null)
+  const [history,     setHistory]     = useState([])
+  const [loading,     setLoading]     = useState(true)
+  const [animated,    setAnimated]    = useState(false)
+  const [trend,       setTrend]       = useState(null) // 'up' | 'down' | null
+  const [totalVol,    setTotalVol]    = useState('0')
+  const [totalTrades, setTotalTrades] = useState(0)
+  const prevRate = useRef(null)
+  const canvasRef = useRef(null)
+
+  useEffect(() => {
+    if (signer) {
+      loadRate()
+      const interval = setInterval(loadRate, 10000)
+      return () => clearInterval(interval)
+    }
+  }, [signer])
+
+  useEffect(() => {
+    if (history.length > 1) drawSparkline()
+  }, [history])
+
+  const loadRate = async () => {
+    try {
+      const registry = new ethers.Contract(
+        ADDRESSES.registry,
+        REGISTRY_ABI,
+        signer
+      )
+
+      const count = await registry.intentCount()
+      const total = Number(count)
+
+      if (total === 0) {
+        setLoading(false)
+        return
+      }
+
+      // Collect all fulfilled intents
+      const fulfilled = []
+      for (let i = 1; i <= total; i++) {
+        const intent = await registry.getIntent(i)
+        if (Number(intent.status) === 1) {
+          fulfilled.push({
+            amountIn:  parseFloat(ethers.formatEther(intent.amountIn)),
+            amountOut: parseFloat(ethers.formatEther(intent.minAmountOut)),
+            time:      Number(intent.createdAt)
+          })
+        }
+      }
+
+      if (fulfilled.length === 0) {
+        setLoading(false)
+        return
+      }
+
+      // Calculate rates from last 10 fulfilled intents
+      const recent = fulfilled.slice(-10)
+      const rates  = recent.map(f => f.amountOut / f.amountIn)
+      const avg    = rates.reduce((a, b) => a + b, 0) / rates.length
+
+      // Calculate total volume
+      const vol = fulfilled.reduce((a, b) => a + b.amountIn, 0)
+      setTotalVol(vol.toFixed(0))
+      setTotalTrades(fulfilled.length)
+
+      // Detect trend
+      if (prevRate.current !== null) {
+        if (avg > prevRate.current) setTrend('up')
+        else if (avg < prevRate.current) setTrend('down')
+        else setTrend(null)
+      }
+      prevRate.current = avg
+
+      // Animate on change
+      setAnimated(true)
+      setTimeout(() => setAnimated(false), 600)
+
+      setRate(avg.toFixed(4))
+      setHistory(rates)
+
+      // Tell parent the rate so SubmitIntent can use it
+      if (onRateUpdate) onRateUpdate(avg)
+
+    } catch (err) {
+      console.error(err)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const drawSparkline = () => {
+    const canvas = canvasRef.current
+    if (!canvas || history.length < 2) return
+
+    const ctx  = canvas.getContext('2d')
+    const w    = canvas.width
+    const h    = canvas.height
+    const min  = Math.min(...history) * 0.999
+    const max  = Math.max(...history) * 1.001
+    const range = max - min || 0.001
+
+    ctx.clearRect(0, 0, w, h)
+
+    // Draw fill
+    ctx.beginPath()
+    history.forEach((r, i) => {
+      const x = (i / (history.length - 1)) * w
+      const y = h - ((r - min) / range) * h
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)
+    })
+    ctx.lineTo(w, h)
+    ctx.lineTo(0, h)
+    ctx.closePath()
+
+    const grad = ctx.createLinearGradient(0, 0, 0, h)
+    grad.addColorStop(0, 'rgba(14,165,233,0.15)')
+    grad.addColorStop(1, 'rgba(14,165,233,0)')
+    ctx.fillStyle = grad
+    ctx.fill()
+
+    
+
+    // Draw line
+    ctx.beginPath()
+    history.forEach((r, i) => {
+      const x = (i / (history.length - 1)) * w
+      const y = h - ((r - min) / range) * h
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)
+    })
+    ctx.strokeStyle = '#0EA5E9'
+    ctx.lineWidth   = 2
+    ctx.lineJoin    = 'round'
+    ctx.stroke()
+
+    // Draw last point dot
+    const lastX = w
+    const lastY = h - ((history[history.length - 1] - min) / range) * h
+    ctx.beginPath()
+    ctx.arc(lastX - 2, lastY, 4, 0, Math.PI * 2)
+    ctx.fillStyle   = '#6366f1'
+    ctx.shadowColor = '#6366f1'
+    ctx.shadowBlur  = 8
+    ctx.fill()
+    ctx.shadowBlur  = 0
+  }
+
+  const trendColor = trend === 'up' ? '#22c55e' : trend === 'down' ? '#ef4444' : '#6366f1'
+  const trendIcon  = trend === 'up' ? '▲' : trend === 'down' ? '▼' : '─'
+
+   return (
+    <div style={{
+      background: 'var(--surface)',
+      border: '1px solid var(--border)',
+      borderRadius: '16px',
+      padding: '20px 24px',
+      marginBottom: '24px',
+      position: 'relative',
+      overflow: 'hidden'
+    }}>
+
+      {/* Top gradient accent line */}
+      <div style={{
+        position: 'absolute',
+        top: 0, left: 0, right: 0,
+        height: '2px',
+        background: 'linear-gradient(90deg,#0EA5E9,#06B6D4,#10B981)'
+      }}/>
+
+      {/* Subtle background tint */}
+      <div style={{
+        position: 'absolute',
+        top: 0, left: 0, right: 0, bottom: 0,
+        background: 'linear-gradient(135deg,rgba(14,165,233,.04),rgba(6,182,212,.03),rgba(16,185,129,.02))',
+        pointerEvents: 'none'
+      }}/>
+
+      <div style={{
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'flex-start',
+        marginBottom: '16px',
+        position: 'relative'
+      }}>
+        <div>
+          <div style={{
+            fontSize: '11px',
+            color: 'var(--text3)',
+            letterSpacing: '.1em',
+            textTransform: 'uppercase',
+            marginBottom: '6px',
+            fontWeight: '600'
+          }}>
+            TKA / TKB · Settlement Rate
+          </div>
+
+          {loading ? (
+            <div style={{color:'var(--text3)',fontSize:'14px'}}>
+              Calculating from on-chain history...
+            </div>
+          ) : rate === null ? (
+            <div style={{color:'var(--text3)',fontSize:'14px'}}>
+              No settlements yet — rate appears after first trade
+            </div>
+          ) : (
+            <div style={{display:'flex',alignItems:'baseline',gap:'10px'}}>
+              <span style={{
+                fontSize: '36px',
+                fontWeight: '700',
+                fontFamily: 'Space Mono, monospace',
+                letterSpacing: '-1px',
+                background: animated
+                  ? (trend==='up' ? 'linear-gradient(135deg,#10B981,#06B6D4)' : trend==='down' ? 'linear-gradient(135deg,#EF4444,#F59E0B)' : 'var(--g1)')
+                  : 'var(--g1)',
+                WebkitBackgroundClip: 'text',
+                WebkitTextFillColor: 'transparent',
+                transition: 'all .3s ease'
+              }}>
+                {rate}
+              </span>
+              <span style={{
+                fontSize: '18px',
+                color: trend==='up' ? '#10B981' : trend==='down' ? '#EF4444' : 'var(--text3)',
+                fontWeight: '600',
+                transition: 'color .3s'
+              }}>
+                {trendIcon}
+              </span>
+            </div>
+          )}
+
+          {rate && (
+            <div style={{
+              fontSize: '13px',
+              color: 'var(--text2)',
+              marginTop: '4px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px'
+            }}>
+              <span>1 TKA =</span>
+              <span style={{fontWeight:'600',color:'var(--text)'}}>{rate} TKB</span>
+              <span style={{
+                fontSize: '11px',
+                padding: '2px 8px',
+                borderRadius: '20px',
+                background: trend==='up'
+                  ? 'rgba(16,185,129,.1)'
+                  : trend==='down'
+                  ? 'rgba(239,68,68,.1)'
+                  : 'rgba(14,165,233,.1)',
+                color: trend==='up' ? '#059669' : trend==='down' ? '#DC2626' : 'var(--sky)',
+                border: `1px solid ${trend==='up' ? 'rgba(16,185,129,.2)' : trend==='down' ? 'rgba(239,68,68,.2)' : 'rgba(14,165,233,.2)'}`,
+                fontWeight: '600'
+              }}>
+                {trend==='up' ? '↑ Rising' : trend==='down' ? '↓ Falling' : '● Stable'}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Stats */}
+        <div style={{
+          display: 'flex',
+          gap: '24px',
+          alignItems: 'flex-start'
+        }}>
+          <div style={{textAlign:'right'}}>
+            <div style={{fontSize:'11px',color:'var(--text3)',marginBottom:'4px',textTransform:'uppercase',letterSpacing:'.5px',fontWeight:'600'}}>
+              Volume
+            </div>
+            <div style={{
+              fontSize: '18px',
+              fontWeight: '700',
+              fontFamily: 'Space Mono, monospace',
+              color: 'var(--text)'
+            }}>
+              {totalVol}
+            </div>
+            <div style={{fontSize:'11px',color:'var(--text3)'}}>TKA total</div>
+          </div>
+          <div style={{textAlign:'right'}}>
+            <div style={{fontSize:'11px',color:'var(--text3)',marginBottom:'4px',textTransform:'uppercase',letterSpacing:'.5px',fontWeight:'600'}}>
+              Trades
+            </div>
+            <div style={{
+              fontSize: '18px',
+              fontWeight: '700',
+              fontFamily: 'Space Mono, monospace',
+              background: 'var(--g1)',
+              WebkitBackgroundClip: 'text',
+              WebkitTextFillColor: 'transparent'
+            }}>
+              {totalTrades}
+            </div>
+            <div style={{fontSize:'11px',color:'var(--text3)'}}>settled</div>
+          </div>
+        </div>
+      </div>
+
+      {/* Sparkline */}
+      {history.length > 1 && (
+        <div style={{position:'relative'}}>
+          <canvas
+            ref={canvasRef}
+            width={600}
+            height={50}
+            style={{width:'100%',height:'50px',display:'block'}}
+          />
+          <div style={{
+            display:'flex',
+            justifyContent:'space-between',
+            fontSize:'10px',
+            color:'var(--text3)',
+            marginTop:'4px',
+            fontFamily:'Space Mono,monospace'
+          }}>
+            <span>oldest trade</span>
+            <span>latest trade</span>
+          </div>
+        </div>
+      )}
+
+      {/* Footer */}
+      <div style={{
+        marginTop: '12px',
+        paddingTop: '12px',
+        borderTop: '1px solid var(--border)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        fontSize: '11px',
+        color: 'var(--text3)'
+      }}>
+        <div style={{display:'flex',alignItems:'center',gap:'6px'}}>
+          <span style={{
+            width: '6px', height: '6px',
+            borderRadius: '50%',
+            background: '#10B981',
+            display: 'inline-block',
+            boxShadow: '0 0 4px rgba(16,185,129,.5)'
+          }}/>
+          Rate derived from on-chain settlement history
+        </div>
+        <span style={{color:'var(--sky)',fontWeight:'500'}}>
+          No external oracle · updates every 10s
+        </span>
+      </div>
+    </div>
+  )
+}
+
+export default ExchangeRate
+=== src/components/TokenBalances.jsx ===
+import { useState, useEffect } from 'react'
+import { ethers } from 'ethers'
+import { ADDRESSES, ERC20_ABI } from '../contracts.js'
+
+/**
+ * TokenBalances Component
+ * Shows user's current TKA and TKB balances
+ * Updates automatically so you can see tokens moving during swaps
+ */
+function TokenBalances({ signer, account }) {
+
+  const [balanceA, setBalanceA] = useState('0')
+  const [balanceB, setBalanceB] = useState('0')
+  const [loading,  setLoading]  = useState(true)
+
+  useEffect(() => {
+    if (signer && account) {
+      loadBalances()
+      // Refresh every 5 seconds
+      const interval = setInterval(loadBalances, 5000)
+      return () => clearInterval(interval)
+    }
+  }, [signer, account])
+
+  const loadBalances = async () => {
+    try {
+      const tokenA = new ethers.Contract(ADDRESSES.tokenIn,  ERC20_ABI, signer)
+      const tokenB = new ethers.Contract(ADDRESSES.tokenOut, ERC20_ABI, signer)
+
+      const [a, b] = await Promise.all([
+        tokenA.balanceOf(account),
+        tokenB.balanceOf(account)
+      ])
+
+      setBalanceA(parseFloat(ethers.formatEther(a)).toFixed(2))
+      setBalanceB(parseFloat(ethers.formatEther(b)).toFixed(2))
+    } catch (err) {
+      console.error(err)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  if (loading) return null
+
+  return (
+    <div style={{
+      display: 'flex',
+      gap: '8px',
+      alignItems: 'center',
+      background: 'var(--surface2)',
+      border: '1px solid var(--border)',
+      borderRadius: '22px',
+      padding: '6px 14px',
+      fontSize: '13px'
+    }}>
+      <div style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: '5px'
+      }}>
+        <div style={{
+          width: '18px', height: '18px',
+          borderRadius: '50%',
+          background: 'linear-gradient(135deg,#0EA5E9,#06B6D4)',
+          display: 'flex', alignItems: 'center',
+          justifyContent: 'center',
+          fontSize: '9px', color: 'white', fontWeight: '700'
+        }}>A</div>
+        <span style={{fontWeight:'600',color:'var(--text)'}}>{balanceA}</span>
+        <span style={{color:'var(--text3)',fontSize:'11px'}}>TKA</span>
+      </div>
+
+      <div style={{
+        width: '1px', height: '14px',
+        background: 'var(--border2)'
+      }}/>
+
+      <div style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: '5px'
+      }}>
+        <div style={{
+          width: '18px', height: '18px',
+          borderRadius: '50%',
+          background: 'linear-gradient(135deg,#10B981,#06B6D4)',
+          display: 'flex', alignItems: 'center',
+          justifyContent: 'center',
+          fontSize: '9px', color: 'white', fontWeight: '700'
+        }}>B</div>
+        <span style={{fontWeight:'600',color:'var(--text)'}}>{balanceB}</span>
+        <span style={{color:'var(--text3)',fontSize:'11px'}}>TKB</span>
+      </div>
+
+      <button
+        onClick={loadBalances}
+        style={{
+          background: 'none',
+          border: 'none',
+          color: 'var(--text3)',
+          cursor: 'pointer',
+          fontSize: '13px',
+          padding: '0',
+          lineHeight: '1',
+          marginLeft: '2px'
+        }}
+        title="Refresh balances"
+      >↻</button>
+    </div>
+  )
+}
+
+export default TokenBalances
+=== src/components/LandingPage.jsx ===
+import { useState, useEffect } from 'react'
+
+/**
+ * LandingPage Component
+ * Shown before wallet connect
+ * Explains the full intent flow with animations
+ */
+function LandingPage({ onConnect, connecting }) {
+
+  const [activeStep, setActiveStep] = useState(0)
+  const [visible,    setVisible]    = useState(false)
+
+  useEffect(() => {
+    setTimeout(() => setVisible(true), 100)
+    const interval = setInterval(() => {
+      setActiveStep(s => (s + 1) % 4)
+    }, 2500)
+    return () => clearInterval(interval)
+  }, [])
+
+  const steps = [
+    {
+      icon: '✦',
+      color: 'var(--sky)',
+      bg: 'rgba(14,165,233,.08)',
+      border: 'rgba(14,165,233,.2)',
+      title: 'Declare your intent',
+      subtitle: 'User side',
+      desc: 'You say "I have 100 TKA, I want at least 95 TKB back within 5 minutes." No routing. No gas estimation. No DEX selection. Just the outcome.',
+      tag: 'ERC-7521',
+      tagColor: 'b-teal',
+      visual: (
+        <div style={{
+          background:'var(--surface2)',
+          border:'1.5px solid rgba(14,165,233,.2)',
+          borderRadius:'12px',
+          padding:'14px 16px',
+          fontFamily:'Space Mono, monospace',
+          fontSize:'13px',
+          color:'var(--text2)'
+        }}>
+          <div style={{color:'var(--text3)',fontSize:'11px',marginBottom:'8px',textTransform:'uppercase',letterSpacing:'.6px'}}>Intent Declaration</div>
+          <div><span style={{color:'var(--text3)'}}>give:</span> <span style={{color:'var(--text)',fontWeight:700}}>100 TKA</span></div>
+          <div style={{margin:'4px 0'}}><span style={{color:'var(--text3)'}}>want min:</span> <span style={{color:'var(--sky)',fontWeight:700}}>95 TKB</span></div>
+          <div><span style={{color:'var(--text3)'}}>expires:</span> <span style={{color:'var(--emerald)',fontWeight:700}}>5 minutes</span></div>
+        </div>
+      )
+    },
+    {
+      icon: '⛓',
+      color: 'var(--violet)',
+      bg: 'rgba(124,58,237,.08)',
+      border: 'rgba(124,58,237,.2)',
+      title: 'Stored on-chain forever',
+      subtitle: 'IntentRegistry.sol',
+      desc: 'Your intent is stored permanently on the blockchain with a unique ID. An immutable audit trail is created. Dutch auction begins — solver fee starts at 1% and decays over 5 minutes.',
+      tag: 'On-chain',
+      tagColor: 'b-violet',
+      visual: (
+        <div style={{
+          background:'var(--surface2)',
+          border:'1.5px solid rgba(124,58,237,.2)',
+          borderRadius:'12px',
+          padding:'14px 16px',
+          fontSize:'12px',
+          fontFamily:'Space Mono, monospace'
+        }}>
+          <div style={{color:'var(--text3)',fontSize:'11px',marginBottom:'8px',textTransform:'uppercase',letterSpacing:'.6px'}}>On-chain Event</div>
+          <div style={{color:'var(--violet)'}}>IntentSubmitted(</div>
+          <div style={{paddingLeft:'12px',color:'var(--text2)'}}>id: <span style={{color:'var(--text)'}}>3</span>,</div>
+          <div style={{paddingLeft:'12px',color:'var(--text2)'}}>user: <span style={{color:'var(--text)'}}>0x7099...</span>,</div>
+          <div style={{paddingLeft:'12px',color:'var(--text2)'}}>status: <span style={{color:'var(--emerald)'}}>Open</span></div>
+          <div style={{color:'var(--violet)'}}>)</div>
+        </div>
+      )
+    },
+    {
+      icon: '⚡',
+      color: '#F59E0B',
+      bg: 'rgba(245,158,11,.08)',
+      border: 'rgba(245,158,11,.25)',
+      title: 'Solvers compete',
+      subtitle: 'Dutch auction',
+      desc: 'Registered solvers see the intent and race to claim it. The first solver to act earns the highest fee (1%). Fee decays over time — creating urgency. Solver stakes ETH as collateral.',
+      tag: 'Dutch auction',
+      tagColor: 'b-amber',
+      visual: (
+        <div style={{
+          background:'var(--surface2)',
+          border:'1.5px solid rgba(245,158,11,.2)',
+          borderRadius:'12px',
+          padding:'14px 16px',
+          fontSize:'13px'
+        }}>
+          <div style={{color:'var(--text3)',fontSize:'11px',marginBottom:'10px',textTransform:'uppercase',letterSpacing:'.6px',fontFamily:'Outfit,sans-serif'}}>Fee Decay</div>
+          {[
+            {t:'t=0s',  fee:100, w:'100%'},
+            {t:'t=60s', fee:81,  w:'81%'},
+            {t:'t=150s',fee:52,  w:'52%'},
+            {t:'t=300s',fee:5,   w:'5%'},
+          ].map(r => (
+            <div key={r.t} style={{display:'flex',alignItems:'center',gap:'8px',marginBottom:'6px'}}>
+              <span style={{width:'44px',fontSize:'11px',color:'var(--text3)',fontFamily:'Space Mono,monospace'}}>{r.t}</span>
+              <div style={{flex:1,height:'6px',background:'var(--border)',borderRadius:'4px',overflow:'hidden'}}>
+                <div style={{width:r.w,height:'100%',background:'linear-gradient(90deg,#0EA5E9,#06B6D4)',borderRadius:'4px',transition:'width .5s'}}/>
+              </div>
+              <span style={{width:'52px',fontSize:'11px',fontWeight:700,color:'#F59E0B',fontFamily:'Space Mono,monospace',textAlign:'right'}}>{r.fee} bps</span>
+            </div>
+          ))}
+        </div>
+      )
+    },
+    {
+      icon: '✓',
+      color: 'var(--emerald)',
+      bg: 'rgba(16,185,129,.08)',
+      border: 'rgba(16,185,129,.2)',
+      title: 'Verified on-chain',
+      subtitle: 'Settlement.sol',
+      desc: 'The solver delivers tokens to you. The contract checks your actual balance change — not the solver\'s word. Only if you received ≥ 95 TKB does the solver get paid. Trustless.',
+      tag: 'Trustless',
+      tagColor: 'b-green',
+      visual: (
+        <div style={{
+          background:'var(--surface2)',
+          border:'1.5px solid rgba(16,185,129,.2)',
+          borderRadius:'12px',
+          padding:'14px 16px',
+          fontSize:'13px',
+          fontFamily:'Outfit,sans-serif'
+        }}>
+          <div style={{color:'var(--text3)',fontSize:'11px',marginBottom:'10px',textTransform:'uppercase',letterSpacing:'.6px'}}>Outcome Verification</div>
+          <div style={{display:'flex',justifyContent:'space-between',marginBottom:'8px'}}>
+            <span style={{color:'var(--text3)'}}>Balance before</span>
+            <span style={{fontWeight:600}}>0 TKB</span>
+          </div>
+          <div style={{display:'flex',justifyContent:'space-between',marginBottom:'8px'}}>
+            <span style={{color:'var(--text3)'}}>Balance after</span>
+            <span style={{fontWeight:600,color:'var(--emerald)'}}>97 TKB ✓</span>
+          </div>
+          <div style={{display:'flex',justifyContent:'space-between',borderTop:'1px solid var(--border)',paddingTop:'8px'}}>
+            <span style={{color:'var(--text3)'}}>Min required</span>
+            <span style={{fontWeight:600,color:'var(--sky)'}}>95 TKB → met ✓</span>
+          </div>
+        </div>
+      )
+    }
+  ]
+
+  const comparisons = [
+    { feature:'Intent storage',    us:'On-chain forever',    them:'Off-chain server' },
+    { feature:'Dutch auction',     us:'On-chain Solidity',   them:'Off-chain relay' },
+    { feature:'Solver slashing',   us:'Automatic on-chain',  them:'Not live / manual' },
+    { feature:'Expiry enforcement',us:'Blockchain enforced', them:'Manual cancel' },
+    { feature:'Price oracle',      us:'Settlement history',  them:'External (Chainlink)' },
+    { feature:'Audit trail',       us:'Complete on-chain',   them:'Partial / private' },
+  ]
+
+  return (
+    <div style={{
+      opacity: visible ? 1 : 0,
+      transform: visible ? 'translateY(0)' : 'translateY(20px)',
+      transition: 'opacity .6s ease, transform .6s ease'
+    }}>
+
+      {/* Hero */}
+      <div style={{
+        textAlign:'center',
+        padding:'60px 0 48px',
+        position:'relative'
+      }}>
+        <div style={{
+          display:'inline-block',
+          padding:'5px 14px',
+          borderRadius:'20px',
+          background:'rgba(14,165,233,.08)',
+          border:'1px solid rgba(14,165,233,.2)',
+          fontSize:'12px',
+          fontWeight:'600',
+          color:'var(--sky)',
+          letterSpacing:'.5px',
+          marginBottom:'20px'
+        }}>
+          ERC-7521 · Intent-Based DeFi · Academic Implementation
+        </div>
+
+        <h1 style={{
+          fontSize:'52px',
+          fontWeight:'700',
+          letterSpacing:'-2px',
+          lineHeight:'1.1',
+          marginBottom:'16px',
+          background:'linear-gradient(135deg,#0C0E1A 0%,#0EA5E9 50%,#10B981 100%)',
+          WebkitBackgroundClip:'text',
+          WebkitTextFillColor:'transparent'
+        }}>
+          Declare what you want.<br/>
+          Solvers deliver it.
+        </h1>
+
+        <p style={{
+          fontSize:'17px',
+          color:'var(--text2)',
+          maxWidth:'520px',
+          margin:'0 auto 12px',
+          lineHeight:'1.6'
+        }}>
+          No routing. No gas estimation. No DEX selection.
+          Just tell IntentVault your desired outcome.
+        </p>
+
+        <p style={{
+          fontSize:'13px',
+          color:'var(--text3)',
+          marginBottom:'36px'
+        }}>
+          Built on ERC-7521 · Solidity 0.8.28 · HardHat · React · ethers.js
+        </p>
+
+        <button
+          className="wallet-btn"
+          onClick={onConnect}
+          disabled={connecting}
+          style={{
+            padding:'14px 36px',
+            fontSize:'15px',
+            borderRadius:'28px',
+            boxShadow:'0 6px 28px rgba(6,182,212,.4)'
+          }}
+        >
+          {connecting ? 'Connecting...' : '⚡ Connect MetaMask to Start'}
+        </button>
+
+        <div style={{
+          display:'flex',
+          justifyContent:'center',
+          gap:'32px',
+          marginTop:'36px',
+          fontSize:'13px',
+          color:'var(--text3)'
+        }}>
+          <span>✓ No signup</span>
+          <span>✓ Non-custodial</span>
+          <span>✓ On-chain verified</span>
+          <span>✓ Open source</span>
+        </div>
+      </div>
+
+      {/* How It Works */}
+      <div style={{marginBottom:'48px'}}>
+        <div style={{textAlign:'center',marginBottom:'32px'}}>
+          <h2 style={{
+            fontSize:'28px',
+            fontWeight:'700',
+            letterSpacing:'-1px',
+            marginBottom:'8px'
+          }}>
+            How it works
+          </h2>
+          <p style={{color:'var(--text3)',fontSize:'14px'}}>
+            Four steps. Zero trust assumptions.
+          </p>
+        </div>
+
+        <div style={{
+          display:'grid',
+          gridTemplateColumns:'repeat(4,1fr)',
+          gap:'14px',
+          position:'relative'
+        }}>
+          {/* Connector line */}
+          <div style={{
+            position:'absolute',
+            top:'28px',
+            left:'12.5%',
+            right:'12.5%',
+            height:'1px',
+            background:'linear-gradient(90deg,transparent,rgba(14,165,233,.3),rgba(6,182,212,.3),rgba(16,185,129,.3),transparent)',
+            zIndex:0
+          }}/>
+
+          {steps.map((step, i) => (
+            <div
+              key={i}
+              onClick={() => setActiveStep(i)}
+              style={{
+                background: activeStep === i ? step.bg : 'var(--surface)',
+                border: `1.5px solid ${activeStep === i ? step.border : 'var(--border)'}`,
+                borderRadius:'16px',
+                padding:'20px',
+                cursor:'pointer',
+                transition:'all .3s ease',
+                position:'relative',
+                zIndex:1,
+                transform: activeStep === i ? 'translateY(-6px)' : 'none',
+                boxShadow: activeStep === i ? `0 8px 32px ${step.bg}` : 'none'
+              }}
+            >
+              <div style={{
+                width:'44px',
+                height:'44px',
+                borderRadius:'12px',
+                background: activeStep === i ? step.bg : 'var(--surface2)',
+                border: `1px solid ${activeStep === i ? step.border : 'var(--border)'}`,
+                display:'flex',
+                alignItems:'center',
+                justifyContent:'center',
+                fontSize:'20px',
+                marginBottom:'12px',
+                transition:'all .3s'
+              }}>
+                {step.icon}
+              </div>
+
+              <div style={{
+                fontSize:'10px',
+                fontWeight:'600',
+                color: activeStep === i ? step.color : 'var(--text3)',
+                textTransform:'uppercase',
+                letterSpacing:'.6px',
+                marginBottom:'4px',
+                transition:'color .3s'
+              }}>
+                Step {i+1} · {step.subtitle}
+              </div>
+
+              <div style={{
+                fontSize:'14px',
+                fontWeight:'600',
+                color:'var(--text)',
+                marginBottom:'8px',
+                letterSpacing:'-.2px'
+              }}>
+                {step.title}
+              </div>
+
+              <div style={{
+                fontSize:'12px',
+                color:'var(--text3)',
+                lineHeight:'1.5',
+                marginBottom:'12px'
+              }}>
+                {step.desc}
+              </div>
+
+              {step.visual}
+
+              <div style={{marginTop:'10px'}}>
+                <span className={`badge ${step.tagColor}`}>{step.tag}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <p style={{
+          textAlign:'center',
+          fontSize:'12px',
+          color:'var(--text3)',
+          marginTop:'14px'
+        }}>
+          Click each step to explore · Auto-advances every 2.5s
+        </p>
+      </div>
+
+      {/* Comparison Table */}
+      <div className="card" style={{marginBottom:'48px'}}>
+        <div className="card-head">
+          <div className="card-title">Why IntentVault is different</div>
+          <span className="badge b-violet">Novel contributions</span>
+        </div>
+
+        <div style={{
+          display:'grid',
+          gridTemplateColumns:'1fr 1fr 1fr',
+          gap:'0',
+          fontSize:'13px'
+        }}>
+          {/* Header */}
+          <div style={{
+            padding:'10px 16px',
+            fontWeight:'600',
+            fontSize:'11px',
+            textTransform:'uppercase',
+            letterSpacing:'.6px',
+            color:'var(--text3)',
+            borderBottom:'1px solid var(--border)'
+          }}>Feature</div>
+          <div style={{
+            padding:'10px 16px',
+            fontWeight:'600',
+            fontSize:'11px',
+            textTransform:'uppercase',
+            letterSpacing:'.6px',
+            color:'var(--sky)',
+            borderBottom:'1px solid var(--border)',
+            background:'rgba(14,165,233,.04)'
+          }}>IntentVault ✦</div>
+          <div style={{
+            padding:'10px 16px',
+            fontWeight:'600',
+            fontSize:'11px',
+            textTransform:'uppercase',
+            letterSpacing:'.6px',
+            color:'var(--text3)',
+            borderBottom:'1px solid var(--border)'
+          }}>UniswapX / CoW</div>
+
+          {comparisons.map((row, i) => (
+            <>
+              <div key={`f${i}`} style={{
+                padding:'12px 16px',
+                borderBottom: i < comparisons.length-1 ? '1px solid var(--border)' : 'none',
+                color:'var(--text2)',
+                fontWeight:'500'
+              }}>{row.feature}</div>
+              <div key={`u${i}`} style={{
+                padding:'12px 16px',
+                borderBottom: i < comparisons.length-1 ? '1px solid var(--border)' : 'none',
+                background:'rgba(14,165,233,.04)',
+                color:'var(--emerald)',
+                fontWeight:'600'
+              }}>✓ {row.us}</div>
+              <div key={`t${i}`} style={{
+                padding:'12px 16px',
+                borderBottom: i < comparisons.length-1 ? '1px solid var(--border)' : 'none',
+                color:'var(--text3)'
+              }}>✗ {row.them}</div>
+            </>
+          ))}
+        </div>
+      </div>
+
+      {/* Bottom CTA */}
+      <div style={{
+        textAlign:'center',
+        padding:'40px',
+        background:'var(--surface)',
+        borderRadius:'20px',
+        border:'1px solid var(--border)',
+        marginBottom:'48px'
+      }}>
+        <h3 style={{
+          fontSize:'24px',
+          fontWeight:'700',
+          letterSpacing:'-.5px',
+          marginBottom:'8px'
+        }}>
+          Ready to swap differently?
+        </h3>
+        <p style={{color:'var(--text3)',fontSize:'14px',marginBottom:'24px'}}>
+          Connect your MetaMask wallet and experience intent-based trading.
+        </p>
+        <button
+          className="wallet-btn"
+          onClick={onConnect}
+          disabled={connecting}
+          style={{padding:'12px 32px',fontSize:'14px',borderRadius:'24px'}}
+        >
+          {connecting ? 'Connecting...' : '⚡ Get Started'}
+        </button>
+      </div>
+
+    </div>
+  )
+}
+
+export default LandingPage

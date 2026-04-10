@@ -45,7 +45,19 @@ function MyIntents({ signer, account }) {
       for (const id of ids) {
         const intent = await registry.getIntent(id)
         const winner = await settlement.auctionWinner(id)
-        loaded.push({ ...intent, auctionWinner: winner })
+        loaded.push({
+        id:           intent.id,
+        user:         intent.user,
+        tokenIn:      intent.tokenIn,
+        tokenOut:     intent.tokenOut,
+        amountIn:     intent.amountIn,
+        minAmountOut: intent.minAmountOut,
+        expiry:       intent.expiry,
+        status:       intent.status,
+        solver:       intent.solver,
+        createdAt:    intent.createdAt,
+        auctionWinner: winner
+      })
       }
 
       // Sort by ID descending — newest first
@@ -124,139 +136,92 @@ function MyIntents({ signer, account }) {
   return (
     <div>
       <div className="card">
-        <div className="row">
-          <h2>My Intents</h2>
-          <button className="btn-small" onClick={loadMyIntents}>
-            Refresh
-          </button>
+        <div className="card-head">
+          <div className="card-title">My Intents</div>
+          <button className="fill-btn" onClick={loadMyIntents}>Refresh</button>
         </div>
-        <p style={{ color: '#64748b', fontSize: '13px', marginTop: '8px' }}>
+        <p style={{color:'var(--text3)',fontSize:'13px'}}>
           Your full intent history. All stored permanently on-chain.
         </p>
       </div>
 
-      {error   && <div className="error">{error}</div>}
-      {success && <div className="success">{success}</div>}
+      {error   && <div className="msg-error">{error}</div>}
+      {success && <div className="msg-success">{success}</div>}
 
       {intents.length === 0 ? (
-        <div className="empty-state">
-          <p>No intents yet.</p>
-          <p style={{ fontSize: '13px', marginTop: '8px' }}>
-            Submit your first intent from the Submit tab.
-          </p>
+        <div className="empty">
+          <div className="empty-icon">🔮</div>
+          <div className="empty-msg">No intents yet — submit one from the Swap tab</div>
         </div>
       ) : (
-        intents.map((intent) => (
-          <div key={intent.id.toString()} className="intent-card">
-
-            <div className="intent-card-header">
-              <span className="intent-id">
-                Intent #{intent.id.toString()}
-              </span>
-              <span
-                className="status-badge"
-                style={{
-                  background: STATUS_COLOR[Number(intent.status)] + '20',
-                  color: STATUS_COLOR[Number(intent.status)]
-                }}
-              >
-                {STATUS[Number(intent.status)]}
-              </span>
-            </div>
-
-            <div className="intent-details">
-              <div className="detail-item">
-                <div className="label">Giving</div>
-                <div className="value">
+        <div className="intent-list" style={{maxHeight:'none'}}>
+          {intents.map((intent) => (
+            <div key={intent.id.toString()} className={`intent-item${Number(intent.status)===0?' live':''}`}>
+              <div className="intent-top">
+                <div className="intent-pair">
                   {formatAmount(intent.amountIn)} TKA
-                </div>
-              </div>
-              <div className="detail-item">
-                <div className="label">Minimum receiving</div>
-                <div className="value">
+                  <span className="arr">→</span>
                   {formatAmount(intent.minAmountOut)} TKB
                 </div>
-              </div>
-              <div className="detail-item">
-                <div className="label">Submitted</div>
-                <div className="value">
-                  {formatDate(intent.createdAt)}
-                </div>
-              </div>
-              <div className="detail-item">
-                <div className="label">Deadline</div>
-                <div className="value" style={{
-                  color: isExpired(intent.expiry) ? '#ef4444' : '#22c55e'
-                }}>
-                  {formatExpiry(intent.expiry)}
-                </div>
-              </div>
-            </div>
-
-            {/* Show solver info if fulfilled */}
-            {Number(intent.status) === 1 && (
-              <div style={{
-                background: '#0f172a',
-                borderRadius: '8px',
-                padding: '10px 14px',
-                marginBottom: '12px',
-                fontSize: '13px'
-              }}>
-                ✅ Fulfilled by solver:{' '}
-                <span style={{ color: '#6366f1' }}>
-                  {formatAddress(intent.solver)}
+                <span className={`badge ${
+                  Number(intent.status)===0 ? 'b-teal' :
+                  Number(intent.status)===1 ? 'b-green' :
+                  Number(intent.status)===2 ? 'b-amber' : 'b-violet'
+                }`}>
+                  {STATUS[Number(intent.status)]}
                 </span>
               </div>
-            )}
 
-            {/* Show auction winner if claimed */}
-            {Number(intent.status) === 0 &&
-             intent.auctionWinner !== ethers.ZeroAddress && (
-              <div style={{
-                background: '#0f172a',
-                borderRadius: '8px',
-                padding: '10px 14px',
-                marginBottom: '12px',
-                fontSize: '13px',
-                color: '#f59e0b'
-              }}>
-                ⚡ Solver {formatAddress(intent.auctionWinner)} has claimed
-                this auction and is working on it...
+              <div className="intent-meta">
+                <span>id <span className="meta-val">#{intent.id.toString()}</span></span>
+                <span>submitted <span className="meta-val">{formatDate(intent.createdAt)}</span></span>
+                <span>deadline <span className="meta-val" style={{
+                  color: isExpired(intent.expiry) ? '#EF4444' : 'var(--emerald)'
+                }}>{formatExpiry(intent.expiry)}</span></span>
               </div>
-            )}
 
-            {/* Actions */}
-            <div className="row">
-              {/* Cancel button — only for open intents */}
-              {Number(intent.status) === 0 && (
-                <button
-                  className="btn-danger"
-                  onClick={() => cancelIntent(intent.id.toString())}
-                  disabled={cancelling === intent.id.toString()}
-                >
-                  {cancelling === intent.id.toString()
-                    ? "Cancelling..."
-                    : "Cancel"}
-                </button>
+              {Number(intent.status) === 1 && (
+                <div className="solver-row" style={{marginBottom:'8px'}}>
+                  <span className="solver-name">Fulfilled by</span>
+                  <span className="solver-rate">{formatAddress(intent.solver)}</span>
+                </div>
               )}
 
-              {/* Trigger expiry — only for open expired intents */}
               {Number(intent.status) === 0 &&
-               isExpired(intent.expiry) && (
-                <button
-                  className="btn-small"
-                  onClick={() => triggerExpiry(intent.id.toString())}
-                  disabled={expiring === intent.id.toString()}
-                >
-                  {expiring === intent.id.toString()
-                    ? "Triggering..."
-                    : "Trigger Expiry"}
-                </button>
+               intent.auctionWinner !== ethers.ZeroAddress && (
+                <div className="solver-row" style={{marginBottom:'8px'}}>
+                  <span className="solver-name">Solver working</span>
+                  <span className="solver-rate">{formatAddress(intent.auctionWinner)}</span>
+                </div>
               )}
-            </div>
 
-          </div>
-        ))
+              <div className="solver-row">
+                <span/>
+                <div style={{display:'flex',gap:'8px'}}>
+                  {Number(intent.status) === 0 && (
+                    <button
+                      className="fill-btn"
+                      style={{background:'rgba(239,68,68,.08)',borderColor:'rgba(239,68,68,.3)',color:'#DC2626'}}
+                      onClick={() => cancelIntent(intent.id.toString())}
+                      disabled={cancelling === intent.id.toString()}
+                    >
+                      {cancelling === intent.id.toString() ? 'Cancelling...' : 'Cancel ✕'}
+                    </button>
+                  )}
+                  {Number(intent.status) === 0 && isExpired(intent.expiry) && (
+                    <button
+                      className="fill-btn"
+                      onClick={() => triggerExpiry(intent.id.toString())}
+                      disabled={expiring === intent.id.toString()}
+                    >
+                      {expiring === intent.id.toString() ? 'Processing...' : 'Trigger Expiry ↗'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
       )}
     </div>
   )
